@@ -11,6 +11,16 @@
   5. **全局快捷键唤起 & 热重载自定义**：原生 X11 `GrabKey`（自动处理 NumLock/CapsLock 掩码），支持通过命令行或 JSON 配置文件随时自定义，无需重启守护进程。
   6. **跨平台架构**：原生支持 Linux X11，内置 Windows（纯 Go Win32 API 零 CGO）与 macOS 后端，支持四端一键静态交叉编译。
 
+
+## 效果展示
+
+以下均为 flashsnap 在真实 X11 桌面上的实际输出（`flashsnap shot --region` / `flashsnap gif`）：
+
+| 区域截图 (PNG) | 动图录制 (GIF) |
+|---|---|
+| <img src="docs/screenshot.png" width="420"> | <img src="docs/demo.gif" width="420"> |
+
+
 ---
 
 ## 快速部署（目标机：x86_64 / EL8 / glibc 2.28 / X11）
