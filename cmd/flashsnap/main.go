@@ -457,9 +457,7 @@ func cmdVideo(args []string) error {
 	audioSrc := fs.String("audio-source", "", "PulseAudio input source (default: default)")
 	cursor := fs.Bool("cursor", false, "include mouse cursor")
 	noCursor := fs.Bool("no-cursor", false, "exclude mouse cursor")
-	noCopy := fs.Bool("no-copy", false, "do not copy GIF/APNG to clipboard")
-	copyOnly := fs.Bool("copy-only", false, "copy to clipboard without saving into output_dir")
-	saveMode := fs.String("save-mode", "", "output mode: both, clipboard, memory, or disk")
+	noCopy := fs.Bool("no-copy", false, "do not copy output path/URI to clipboard")
 	out := fs.String("o", "", "output file path")
 	outLong := fs.String("output", "", "output file path")
 	if err := fs.Parse(args); err != nil {
