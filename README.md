@@ -8,8 +8,9 @@
   2. **动图录制（GIF / 无损 24-bit APNG）**：高速 5-bit 直方图中位切分量化 + Bayer 4x4 有序抖动（无闪烁、体积小）+ 脏矩形增量编码 + 静止帧延时合并，录屏时显示非侵入式镂空红框与实时悬浮 HUD。
   3. **长图滚动拼接（自动滚动 + 手动滚动双模式）**：XTest 自动滚轮滚动或手动滚动实时拼接；自动识别并去重**粘性固定顶栏/底栏**、屏蔽右侧滚动条与闪烁光标干扰、触底自动结束；同时保存本地并写入剪贴板。
   4. **视频录制**：自动检测系统 `ffmpeg` 实时管道编码 H.264 MP4 / VP9 WebM（自动补齐奇数宽高）；若目标机未安装 `ffmpeg`，无缝降级为**内置零依赖纯 Go MJPEG-AVI** 编码。
-  5. **全局快捷键唤起 & 热重载自定义**：原生 X11 `GrabKey`（自动处理 NumLock/CapsLock 掩码），支持通过命令行或 JSON 配置文件随时自定义，无需重启守护进程。
-  6. **跨平台架构**：原生支持 Linux X11，内置 Windows（纯 Go Win32 API 零 CGO）与 macOS 后端，支持四端一键静态交叉编译。
+  5. **系统状态栏托盘图标 + 可视化设置页面**：`flashsnap daemon` 启动即自动在状态栏挂载闪电取景框图标（自适应 D-Bus `StatusNotifierItem` 与原生 X11 `XEmbed` 托盘，支持左键截屏 / 右键菜单），点击 `Settings...` 或运行 `flashsnap settings` 打开内嵌可视化设置中心，支持键盘实时录制自定义快捷键、调节全项参数并热重载生效。
+  6. **全局快捷键唤起 & 热重载自定义**：原生 X11 `GrabKey`（自动处理 NumLock/CapsLock 掩码），支持可视化页面、命令行或 JSON 配置文件随时自定义，无需重启守护进程。
+  7. **跨平台架构**：原生支持 Linux X11，内置 Windows（纯 Go Win32 API 零 CGO）与 macOS 后端，支持四端一键静态交叉编译。
 
 
 ## 效果展示
@@ -30,10 +31,13 @@
 chmod +x flashsnap-linux-amd64
 sudo mv flashsnap-linux-amd64 /usr/local/bin/flashsnap
 
-# 2. 启动后台守护进程（监听全局快捷键 + 剪贴板常驻，仅 ~10 MB 内存）
+# 2. 启动后台守护进程（状态栏托盘图标 + 全局快捷键 + 剪贴板常驻，仅 ~10-15 MB 内存）
 flashsnap daemon &
 
-# 3. 可选：配置开机自启（XDG autostart + systemd --user）
+# 3. 打开可视化设置页面（支持键盘录制快捷键与全部参数可视化配置）
+flashsnap settings
+
+# 4. 可选：配置开机自启（XDG autostart + systemd --user）
 flashsnap install-autostart
 ```
 

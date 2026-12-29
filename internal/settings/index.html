@@ -1,0 +1,1815 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>flashsnap 设置中心</title>
+  <!--FLASHSNAP_TOKEN_INJECT-->
+  <style>
+    :root {
+      --bg: #0f172a;
+      --bg-elev: #162033;
+      --card: #1e293b;
+      --card-hover: #243247;
+      --border: #334155;
+      --border-soft: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --sky: #38bdf8;
+      --sky-strong: #0ea5e9;
+      --sky-bg: rgba(56, 189, 248, 0.12);
+      --flash: #facc15;
+      --flash-bg: rgba(250, 204, 21, 0.14);
+      --green: #4ade80;
+      --green-bg: rgba(74, 222, 128, 0.12);
+      --red: #f87171;
+      --red-bg: rgba(248, 113, 113, 0.12);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --shadow: 0 12px 32px rgba(2, 6, 23, 0.42);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background:
+        radial-gradient(1200px 500px at 12% -10%, rgba(56, 189, 248, 0.11), transparent 60%),
+        radial-gradient(900px 420px at 88% -8%, rgba(250, 204, 21, 0.08), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 24px 20px 108px;
+    }
+
+    /* Header */
+    .header {
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.94), rgba(15, 23, 42, 0.92));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 24px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(250, 204, 21, 0.18));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .version-badge {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--flash);
+      background: var(--flash-bg);
+      border: 1px solid rgba(250, 204, 21, 0.3);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .brand-sub {
+      color: var(--text-muted);
+      font-size: 12.5px;
+      margin-top: 2px;
+    }
+
+    .status-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-soft);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      max-width: 100%;
+    }
+
+    .pill .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--text-dim);
+    }
+
+    .pill.ok {
+      color: #bbf7d0;
+      border-color: rgba(74, 222, 128, 0.32);
+      background: var(--green-bg);
+    }
+    .pill.ok .dot {
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+    }
+
+    .pill.warn {
+      color: #fef08a;
+      border-color: rgba(250, 204, 21, 0.32);
+      background: var(--flash-bg);
+    }
+    .pill.warn .dot {
+      background: var(--flash);
+    }
+
+    .pill.info {
+      color: #bae6fd;
+      border-color: rgba(56, 189, 248, 0.3);
+      background: var(--sky-bg);
+    }
+    .pill.info .dot {
+      background: var(--sky);
+    }
+
+    .pill.path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Quick Actions */
+    .quick-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      box-shadow: 0 6px 20px rgba(2, 6, 23, 0.25);
+    }
+
+    .quick-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+      gap: 8px;
+    }
+
+    .quick-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.55);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 10px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .quick-btn:hover {
+      border-color: var(--sky);
+      background: rgba(56, 189, 248, 0.13);
+      color: #e0f2fe;
+      transform: translateY(-1px);
+    }
+
+    .quick-btn:active {
+      transform: translateY(0);
+    }
+
+    .quick-btn.accent:hover {
+      border-color: var(--flash);
+      background: rgba(250, 204, 21, 0.14);
+      color: #fef9c3;
+    }
+
+    .quick-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    /* Sections */
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 6px 20px rgba(2, 6, 23, 0.24);
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .section-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--sky);
+      background: var(--sky-bg);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .section-desc {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* Hotkey rows */
+    .hotkey-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hotkey-row {
+      display: grid;
+      grid-template-columns: 165px 1fr auto;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid var(--border-soft);
+      transition: border-color 0.15s ease;
+    }
+
+    .hotkey-row:hover {
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    .hotkey-row.conflict {
+      border-color: rgba(248, 113, 113, 0.65);
+      background: rgba(248, 113, 113, 0.08);
+    }
+
+    .hotkey-label {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .hotkey-name {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+
+    .hotkey-key-id {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .hotkey-input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--sky);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      letter-spacing: 0.3px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+
+    .hotkey-input::placeholder {
+      color: var(--text-dim);
+      font-weight: 400;
+    }
+
+    .hotkey-input:focus {
+      border-color: var(--sky);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+    }
+
+    .hotkey-input.recording {
+      border-color: var(--flash);
+      color: var(--flash);
+      background: rgba(250, 204, 21, 0.08);
+      box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.22);
+    }
+
+    .hotkey-input.recording::placeholder {
+      color: var(--flash);
+      font-weight: 600;
+    }
+
+    .hotkey-input.manual {
+      border-color: #a78bfa;
+      color: var(--text);
+      box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.2);
+    }
+
+    .hotkey-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+
+    .btn-sm {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.9);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-sm:hover {
+      border-color: var(--sky);
+      color: var(--sky);
+    }
+
+    .btn-sm.rec-active {
+      border-color: var(--flash);
+      background: var(--flash-bg);
+      color: var(--flash);
+    }
+
+    .btn-sm.danger:hover {
+      border-color: var(--red);
+      color: var(--red);
+      background: var(--red-bg);
+    }
+
+    .tip-box {
+      margin-top: 14px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: rgba(250, 204, 21, 0.08);
+      border: 1px solid rgba(250, 204, 21, 0.25);
+      color: #fef08a;
+      font-size: 12.5px;
+      display: flex;
+      gap: 9px;
+      align-items: flex-start;
+    }
+
+    .conflict-banner {
+      margin-top: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--red-bg);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca;
+      font-size: 12.5px;
+      display: none;
+    }
+    .conflict-banner.show { display: block; }
+
+    /* Form Grid */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px 20px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field.span-2 {
+      grid-column: span 2;
+    }
+
+    .field label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input[type="text"]:focus,
+    input[type="number"]:focus,
+    select:focus {
+      border-color: var(--sky);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+    }
+
+    /* Range slider */
+    .range-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--sky);
+      cursor: pointer;
+    }
+
+    .range-val {
+      min-width: 44px;
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 700;
+      color: var(--sky);
+      font-size: 13.5px;
+    }
+
+    /* Toggle Switch */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 14px;
+      background: rgba(15, 23, 42, 0.48);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+    }
+
+    .toggle-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .toggle-title {
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+
+    .toggle-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #334155;
+      border-radius: 999px;
+      transition: background 0.2s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 18px;
+      width: 18px;
+      left: 3px;
+      bottom: 3px;
+      background: #f8fafc;
+      border-radius: 50%;
+      transition: transform 0.2s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--sky-strong);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+    }
+
+    .switch input:focus-visible + .slider {
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.3);
+    }
+
+    /* Sticky bottom bar */
+    .bottom-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 40;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      padding: 13px 20px;
+    }
+
+    .bottom-bar-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .dirty-indicator {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dirty-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .dirty-indicator.unsaved .dirty-dot {
+      background: var(--flash);
+      box-shadow: 0 0 8px rgba(250, 204, 21, 0.7);
+    }
+
+    .dirty-indicator.unsaved {
+      color: #fef08a;
+    }
+
+    .bottom-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn {
+      appearance: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--red);
+      color: #fecaca;
+      background: rgba(248, 113, 113, 0.12);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--sky), var(--sky-strong));
+      color: #082f49;
+      border-color: transparent;
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.28);
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.07);
+      box-shadow: 0 8px 24px rgba(56, 189, 248, 0.38);
+    }
+
+    /* Toast */
+    .toast-wrap {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 380px;
+      pointer-events: none;
+    }
+
+    .toast {
+      pointer-events: auto;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 14px 36px rgba(2, 6, 23, 0.55);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      animation: toastIn 0.22s ease forwards;
+    }
+
+    .toast.success {
+      border-color: rgba(74, 222, 128, 0.45);
+      background: linear-gradient(135deg, rgba(20, 83, 45, 0.92), rgba(30, 41, 59, 0.96));
+    }
+
+    .toast.error {
+      border-color: rgba(248, 113, 113, 0.5);
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.92), rgba(30, 41, 59, 0.96));
+    }
+
+    .toast.info {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: linear-gradient(135deg, rgba(12, 74, 110, 0.92), rgba(30, 41, 59, 0.96));
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(-10px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @media (max-width: 760px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .field.span-2 { grid-column: span 1; }
+      .hotkey-row { grid-template-columns: 1fr; gap: 8px; }
+      .hotkey-actions { justify-content: flex-end; }
+      .bottom-bar-inner { justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+  <div class="container">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="3" y="5" width="26" height="22" rx="5" stroke="#38bdf8" stroke-width="2.2" />
+              <path d="M18.2 7.5L10.5 17.5H16.1L13.8 24.5L21.5 14.5H15.9L18.2 7.5Z" fill="#facc15" />
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title-row">
+              <h1>flashsnap 设置中心</h1>
+              <span class="version-badge" id="versionBadge">dev</span>
+            </div>
+            <div class="brand-sub">极速截屏 · 动图录制 · 长图拼接 · 屏幕录像 · 贴图置顶</div>
+          </div>
+        </div>
+        <button class="btn-sm" id="btnRefresh" type="button" title="重新从配置文件加载">刷新状态</button>
+      </div>
+
+      <div class="status-pills">
+        <span class="pill" id="pillDaemon">
+          <span class="dot"></span>
+          <span id="daemonText">检测守护进程中...</span>
+        </span>
+        <span class="pill" id="pillFFmpeg">
+          <span class="dot"></span>
+          <span id="ffmpegText">检测编码器...</span>
+        </span>
+        <span class="pill info" id="pillBackend" style="display:none;">
+          <span class="dot"></span>
+          <span id="backendText"></span>
+        </span>
+        <span class="pill path" id="pillConfigPath" title="配置文件路径">
+          <span class="dot"></span>
+          <span id="configPathText">配置路径加载中...</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Quick Actions -->
+    <section class="quick-bar" aria-label="快捷操作">
+      <div class="quick-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+        </svg>
+        快捷操作（一键触发）
+      </div>
+      <div class="quick-grid">
+        <button class="quick-btn" type="button" data-action="region">区域截图</button>
+        <button class="quick-btn" type="button" data-action="fullscreen">全屏截图</button>
+        <button class="quick-btn" type="button" data-action="gif">录制动图</button>
+        <button class="quick-btn" type="button" data-action="long">长图拼接</button>
+        <button class="quick-btn" type="button" data-action="video">录制视频</button>
+        <button class="quick-btn" type="button" data-action="pin">贴图置顶</button>
+        <button class="quick-btn accent" type="button" data-action="open-dir">打开保存目录</button>
+        <button class="quick-btn accent" type="button" data-action="install-autostart">安装开机自启</button>
+      </div>
+    </section>
+
+    <form id="settingsForm" novalidate>
+      <!-- Section 1: Global Hotkeys -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              全局快捷键
+              <span class="section-badge">支持按键实时录制</span>
+            </h2>
+            <div class="section-desc">点击输入框或「录制」后直接按下组合键即可捕获；双击输入框或点「编辑」可手动输入文本。</div>
+          </div>
+        </div>
+
+        <div class="hotkey-list" id="hotkeyList"></div>
+        <div class="conflict-banner" id="hotkeyConflict"></div>
+
+        <div class="tip-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2" style="flex-shrink:0;margin-top:2px;">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <div>
+            <strong>PrintScreen 冲突提示：</strong>若绑定 <code>Print</code>（PrintScreen）未生效，通常是桌面环境（如 GNOME / KDE / Xfce）自带截屏工具占用了该键。请在系统快捷键设置中解除系统截屏对 PrintScreen 的绑定后再保存。
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: General & Screenshot -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">常规与截图设置</h2>
+            <div class="section-desc">配置文件输出路径、命名规则、静态图格式与默认截图动作。</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field span-2">
+            <label for="output_dir">保存目录 <span class="field-hint">支持 <code>~/</code> 路径</span></label>
+            <input type="text" id="output_dir" placeholder="~/Pictures/flashsnap" />
+          </div>
+
+          <div class="field">
+            <label for="filename_pattern">文件名模板 <span class="field-hint">可用变量：<code>{mode}</code> <code>{time}</code></span></label>
+            <input type="text" id="filename_pattern" placeholder="flashsnap_{mode}_{time}" />
+          </div>
+
+          <div class="field">
+            <label for="default_shot_action">默认截图动作</label>
+            <select id="default_shot_action">
+              <option value="copy">仅复制到剪贴板 (copy)</option>
+              <option value="save">仅保存到磁盘 (save)</option>
+              <option value="both">复制并保存 (both)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="image_format">静态图片格式</label>
+            <select id="image_format">
+              <option value="png">PNG（无损）</option>
+              <option value="jpg">JPG（高压缩）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="jpeg_quality">JPG 压缩质量 <span class="field-hint">50–100</span></label>
+            <div class="range-wrap">
+              <input type="range" id="jpeg_quality" min="50" max="100" step="1" value="92" />
+              <span class="range-val" id="jpeg_quality_val">92</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">截图包含鼠标光标</span>
+                <span class="toggle-sub">cursor_in_shot</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cursor_in_shot" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">录屏 / 动图包含光标</span>
+                <span class="toggle-sub">cursor_in_recording</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cursor_in_recording" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field span-2">
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">启用桌面通知</span>
+                <span class="toggle-sub">截图、录屏或长图保存完成后弹出系统通知（notify）</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="notify" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: GIF / APNG -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">动图设置 <span class="section-badge">GIF / APNG</span></h2>
+            <div class="section-desc">控制动图帧率、缩放比例、调色板色数与抖动算法。</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="gif_format">动图输出格式</label>
+            <select id="gif_format">
+              <option value="gif">GIF（通用兼容）</option>
+              <option value="apng">APNG（24位真彩无损）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="gif_fps">录制帧率 (FPS) <span class="field-hint">5–30</span></label>
+            <div class="range-wrap">
+              <input type="range" id="gif_fps" min="5" max="30" step="1" value="15" />
+              <span class="range-val" id="gif_fps_val">15</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="gif_scale">分辨率缩放</label>
+            <select id="gif_scale">
+              <option value="0.5">0.5×（更小体积）</option>
+              <option value="0.75">0.75×（均衡）</option>
+              <option value="1">1.0×（原始清晰度）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="gif_max_colors">GIF 最大色数</label>
+            <select id="gif_max_colors">
+              <option value="64">64 色（极小体积）</option>
+              <option value="128">128 色（均衡）</option>
+              <option value="256">256 色（最高画质）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="gif_max_duration_sec">最大录制时长（秒）</label>
+            <input type="number" id="gif_max_duration_sec" min="1" max="600" step="1" />
+          </div>
+
+          <div class="field">
+            <div class="toggle-row" style="height:100%;">
+              <div class="toggle-info">
+                <span class="toggle-title">启用 Bayer 有序抖动</span>
+                <span class="toggle-sub">平滑 GIF 色彩过渡（gif.dither）</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="gif_dither" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Long Scrolling Screenshot -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">长图滚动设置 <span class="section-badge">Long</span></h2>
+            <div class="section-desc">控制自动滚轮步进、等待延迟与无缝拼接上限。</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field span-2">
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">优先启用自动滚动</span>
+                <span class="toggle-sub">自动向目标窗口发送滚轮事件；关闭后改为跟随用户手动滚动拼接（long.auto_scroll）</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="long_auto_scroll" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="long_scroll_ticks">每次滚动格数</label>
+            <input type="number" id="long_scroll_ticks" min="1" max="30" step="1" />
+          </div>
+
+          <div class="field">
+            <label for="long_scroll_delay_ms">滚动等待延迟 (ms)</label>
+            <input type="number" id="long_scroll_delay_ms" min="50" max="3000" step="10" />
+          </div>
+
+          <div class="field">
+            <label for="long_manual_poll_ms">手动轮询间隔 (ms)</label>
+            <input type="number" id="long_manual_poll_ms" min="40" max="1000" step="10" />
+          </div>
+
+          <div class="field">
+            <label for="long_max_frames">最大拼接帧数</label>
+            <input type="number" id="long_max_frames" min="2" max="500" step="1" />
+          </div>
+
+          <div class="field span-2">
+            <label for="long_max_height">最大输出高度 (px)</label>
+            <input type="number" id="long_max_height" min="1000" max="100000" step="500" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5: Video Recording -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">视频录制设置 <span class="section-badge">Video</span></h2>
+            <div class="section-desc">优先使用 FFmpeg 硬件/软件流式编码；无 FFmpeg 时自动回退到内置纯 Go MJPEG-AVI。</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="video_format">视频封装格式</label>
+            <select id="video_format">
+              <option value="mp4">MP4（H.264，推荐）</option>
+              <option value="webm">WebM（VP9/VP8）</option>
+              <option value="mkv">MKV（抗中断）</option>
+              <option value="avi">AVI（内置纯 Go MJPEG）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="video_preset">FFmpeg 编码预设 (Preset)</label>
+            <select id="video_preset">
+              <option value="ultrafast">ultrafast（最低 CPU 占用）</option>
+              <option value="superfast">superfast</option>
+              <option value="veryfast">veryfast（均衡推荐）</option>
+              <option value="faster">faster</option>
+              <option value="fast">fast（更高压缩率）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="video_fps">视频帧率 (FPS) <span class="field-hint">10–60</span></label>
+            <div class="range-wrap">
+              <input type="range" id="video_fps" min="10" max="60" step="1" value="30" />
+              <span class="range-val" id="video_fps_val">30</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="video_crf">画质参数 (CRF) <span class="field-hint">15–35（越小越清晰）</span></label>
+            <div class="range-wrap">
+              <input type="range" id="video_crf" min="15" max="35" step="1" value="23" />
+              <span class="range-val" id="video_crf_val">23</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="video_max_duration_sec">最大录制时长（秒）</label>
+            <input type="number" id="video_max_duration_sec" min="5" max="7200" step="10" />
+          </div>
+
+          <div class="field">
+            <label for="video_jpeg_quality">内置 AVI 质量 <span class="field-hint">50–100</span></label>
+            <div class="range-wrap">
+              <input type="range" id="video_jpeg_quality" min="50" max="100" step="1" value="82" />
+              <span class="range-val" id="video_jpeg_quality_val">82</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="toggle-row" style="height:100%;">
+              <div class="toggle-info">
+                <span class="toggle-title">同时录制音频</span>
+                <span class="toggle-sub">需要 FFmpeg 与系统音频源（video.audio）</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="video_audio" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="video_audio_source">PulseAudio 音频源 <span class="field-hint">留空使用默认源</span></label>
+            <input type="text" id="video_audio_source" placeholder="例如 default 或 alsa_output...monitor" />
+          </div>
+        </div>
+      </section>
+    </form>
+  </div>
+
+  <!-- Sticky Bottom Action Bar -->
+  <div class="bottom-bar">
+    <div class="bottom-bar-inner">
+      <div class="dirty-indicator" id="dirtyIndicator">
+        <span class="dirty-dot"></span>
+        <span id="dirtyText">已同步最新配置</span>
+      </div>
+      <div class="bottom-actions">
+        <button class="btn btn-secondary" type="button" id="btnReset">恢复默认配置</button>
+        <button class="btn btn-primary" type="button" id="btnSave">保存并立即生效</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const HOTKEY_DEFS = [
+        { key: 'region',     label: '区域截图', hint: 'region' },
+        { key: 'fullscreen', label: '全屏截图', hint: 'fullscreen' },
+        { key: 'gif',        label: '动图录制', hint: 'gif' },
+        { key: 'long',       label: '长图拼接', hint: 'long' },
+        { key: 'video',      label: '视频录制', hint: 'video' },
+        { key: 'pin',        label: '贴图置顶', hint: 'pin' },
+        { key: 'stop',       label: '停止录制', hint: 'stop' }
+      ];
+
+      const CODE_KEY_MAP = {
+        PrintScreen: 'Print',
+        Escape: 'Escape',
+        Enter: 'Return',
+        NumpadEnter: 'Return',
+        Space: 'Space',
+        Tab: 'Tab',
+        Backspace: 'BackSpace',
+        Delete: 'Delete',
+        Insert: 'Insert',
+        Home: 'Home',
+        End: 'End',
+        PageUp: 'PageUp',
+        PageDown: 'PageDown',
+        ArrowUp: 'Up',
+        ArrowDown: 'Down',
+        ArrowLeft: 'Left',
+        ArrowRight: 'Right',
+        Minus: 'Minus',
+        Equal: 'Equal',
+        Comma: 'Comma',
+        Period: 'Period',
+        Slash: 'Slash',
+        Backslash: 'Backslash',
+        Semicolon: 'Semicolon',
+        Backquote: 'Grave',
+        BracketLeft: 'BracketLeft',
+        BracketRight: 'BracketRight'
+      };
+
+      const FALLBACK_KEY_MAP = {
+        PrintScreen: 'Print',
+        Escape: 'Escape',
+        Enter: 'Return',
+        ' ': 'Space',
+        Spacebar: 'Space',
+        Tab: 'Tab',
+        Backspace: 'BackSpace',
+        Delete: 'Delete',
+        Del: 'Delete',
+        Insert: 'Insert',
+        Home: 'Home',
+        End: 'End',
+        PageUp: 'PageUp',
+        PageDown: 'PageDown',
+        ArrowUp: 'Up',
+        ArrowDown: 'Down',
+        ArrowLeft: 'Left',
+        ArrowRight: 'Right',
+        '-': 'Minus',
+        '=': 'Equal',
+        ',': 'Comma',
+        '.': 'Period',
+        '/': 'Slash',
+        '\\': 'Backslash',
+        ';': 'Semicolon',
+        '`': 'Grave',
+        '[': 'BracketLeft',
+        ']': 'BracketRight'
+      };
+
+      const MODIFIER_KEYS = new Set([
+        'Control', 'Alt', 'Shift', 'Meta', 'OS', 'Super', 'AltGraph',
+        'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight',
+        'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight'
+      ]);
+
+      let activeRecordingInput = null;
+      let isDirty = false;
+
+      function getToken() {
+        if (window.FLASHSNAP_TOKEN) return String(window.FLASHSNAP_TOKEN);
+        const params = new URLSearchParams(window.location.search);
+        return params.get('token') || '';
+      }
+
+      async function apiFetch(path, options = {}) {
+        const headers = Object.assign({
+          'X-Flashsnap-Token': getToken()
+        }, options.headers || {});
+        if (options.body && !headers['Content-Type']) {
+          headers['Content-Type'] = 'application/json';
+        }
+        const resp = await fetch(path, Object.assign({}, options, { headers }));
+        let data = {};
+        try {
+          data = await resp.json();
+        } catch (_) {}
+        if (!resp.ok) {
+          throw new Error(data.error || data.message || ('请求失败 (HTTP ' + resp.status + ')'));
+        }
+        return data;
+      }
+
+      function showToast(message, type = 'info') {
+        const wrap = document.getElementById('toastWrap');
+        const el = document.createElement('div');
+        el.className = 'toast ' + type;
+        const icon = type === 'success' ? '✓' : (type === 'error' ? '!' : 'i');
+        const badge = document.createElement('strong');
+        badge.textContent = icon;
+        badge.style.flexShrink = '0';
+        const span = document.createElement('span');
+        span.textContent = message;
+        el.appendChild(badge);
+        el.appendChild(span);
+        wrap.appendChild(el);
+        setTimeout(() => {
+          el.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(-6px)';
+          setTimeout(() => el.remove(), 260);
+        }, 3600);
+      }
+
+      function setDirty(dirty) {
+        isDirty = dirty;
+        const ind = document.getElementById('dirtyIndicator');
+        const txt = document.getElementById('dirtyText');
+        if (dirty) {
+          ind.classList.add('unsaved');
+          txt.textContent = '有未保存的更改（Ctrl+S 快速保存）';
+        } else {
+          ind.classList.remove('unsaved');
+          txt.textContent = '已同步最新配置';
+        }
+      }
+
+      function setSelectValue(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const strVal = String(value);
+        let found = false;
+        for (const opt of el.options) {
+          if (opt.value === strVal || (id === 'gif_scale' && Number(opt.value) === Number(value))) {
+            el.value = opt.value;
+            found = true;
+            break;
+          }
+        }
+        if (!found && value !== undefined && value !== null && strVal !== '') {
+          const opt = document.createElement('option');
+          opt.value = strVal;
+          opt.textContent = strVal;
+          el.appendChild(opt);
+          el.value = strVal;
+        }
+      }
+
+      function bindSlider(id) {
+        const input = document.getElementById(id);
+        const valEl = document.getElementById(id + '_val');
+        const sync = () => { valEl.textContent = input.value; };
+        input.addEventListener('input', () => { sync(); setDirty(true); });
+        sync();
+      }
+
+      function isModifierOnlyEvent(e) {
+        return MODIFIER_KEYS.has(e.key) || MODIFIER_KEYS.has(e.code);
+      }
+
+      function eventToPrimaryKey(e) {
+        const code = e.code || '';
+        if (/^Key([A-Z])$/.test(code)) return code.slice(3);
+        if (/^Digit([0-9])$/.test(code)) return code.slice(5);
+        if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+        if (CODE_KEY_MAP[code]) return CODE_KEY_MAP[code];
+
+        const key = e.key || '';
+        if (FALLBACK_KEY_MAP[key]) return FALLBACK_KEY_MAP[key];
+        if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase();
+        if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(key)) return key.toUpperCase();
+        return null;
+      }
+
+      function formatModifiers(e) {
+        const parts = [];
+        if (e.ctrlKey) parts.push('Ctrl');
+        if (e.altKey) parts.push('Alt');
+        if (e.shiftKey) parts.push('Shift');
+        if (e.metaKey) parts.push('Super');
+        return parts;
+      }
+
+      function exitRecording(input, restorePrev) {
+        if (!input || input.dataset.recording !== '1') return;
+        if (restorePrev && input.dataset.prevValue !== undefined) {
+          input.value = input.dataset.prevValue;
+        }
+        delete input.dataset.recording;
+        delete input.dataset.prevValue;
+        input.classList.remove('recording');
+        input.placeholder = '未绑定（点击录制）';
+        const row = input.closest('.hotkey-row');
+        const recBtn = row && row.querySelector('.btn-record');
+        if (recBtn) {
+          recBtn.classList.remove('rec-active');
+          recBtn.textContent = '录制';
+        }
+        if (activeRecordingInput === input) activeRecordingInput = null;
+        checkHotkeyConflicts();
+      }
+
+      function enterRecording(input) {
+        if (activeRecordingInput && activeRecordingInput !== input) {
+          exitRecording(activeRecordingInput, true);
+        }
+        delete input.dataset.manual;
+        input.classList.remove('manual');
+        if (input.dataset.recording === '1') return;
+        input.dataset.prevValue = input.value;
+        input.dataset.recording = '1';
+        input.value = '';
+        input.placeholder = '请按下快捷键...';
+        input.classList.add('recording');
+        activeRecordingInput = input;
+        const row = input.closest('.hotkey-row');
+        const recBtn = row && row.querySelector('.btn-record');
+        if (recBtn) {
+          recBtn.classList.add('rec-active');
+          recBtn.textContent = '录制中...';
+        }
+        input.focus();
+      }
+
+      function enterManualEdit(input) {
+        if (input.dataset.recording === '1') {
+          exitRecording(input, true);
+        }
+        input.dataset.manual = '1';
+        input.classList.add('manual');
+        input.placeholder = '手动输入如 Ctrl+Alt+A 或 Print';
+        input.focus();
+        input.select();
+      }
+
+      function handleRecordedKey(input, e) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+          exitRecording(input, true);
+          input.blur();
+          return;
+        }
+
+        const mods = formatModifiers(e);
+        if (isModifierOnlyEvent(e)) {
+          input.placeholder = mods.length ? (mods.join('+') + '+...') : '请按下快捷键...';
+          return;
+        }
+
+        const primary = eventToPrimaryKey(e);
+        if (!primary) {
+          showToast('暂不支持按键 "' + (e.key || e.code) + '"，请换一个按键或使用手动编辑', 'error');
+          return;
+        }
+
+        const combo = mods.concat([primary]).join('+');
+        input.value = combo;
+        exitRecording(input, false);
+        setDirty(true);
+        input.blur();
+      }
+
+      function checkHotkeyConflicts() {
+        const seen = new Map();
+        const conflicts = new Set();
+        for (const def of HOTKEY_DEFS) {
+          const inp = document.getElementById('hk_' + def.key);
+          if (!inp) continue;
+          const row = inp.closest('.hotkey-row');
+          row.classList.remove('conflict');
+          const val = (inp.dataset.recording === '1' ? (inp.dataset.prevValue || '') : inp.value).trim();
+          if (!val) continue;
+          const norm = val.toLowerCase();
+          if (seen.has(norm)) {
+            conflicts.add(norm);
+          } else {
+            seen.set(norm, def.label);
+          }
+        }
+        const banner = document.getElementById('hotkeyConflict');
+        if (conflicts.size > 0) {
+          for (const def of HOTKEY_DEFS) {
+            const inp = document.getElementById('hk_' + def.key);
+            const val = inp.value.trim().toLowerCase();
+            if (val && conflicts.has(val)) {
+              inp.closest('.hotkey-row').classList.add('conflict');
+            }
+          }
+          banner.textContent = '检测到重复的快捷键绑定：' + Array.from(conflicts).join('、') + '，建议修改以免相互冲突。';
+          banner.classList.add('show');
+        } else {
+          banner.classList.remove('show');
+        }
+      }
+
+      function buildHotkeyRows() {
+        const list = document.getElementById('hotkeyList');
+        list.innerHTML = '';
+        for (const def of HOTKEY_DEFS) {
+          const row = document.createElement('div');
+          row.className = 'hotkey-row';
+
+          const labelBox = document.createElement('div');
+          labelBox.className = 'hotkey-label';
+          labelBox.innerHTML = '<span class="hotkey-name">' + def.label + '</span><span class="hotkey-key-id">hotkeys.' + def.hint + '</span>';
+
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 'hotkey-input';
+          input.id = 'hk_' + def.key;
+          input.autocomplete = 'off';
+          input.spellcheck = false;
+          input.placeholder = '未绑定（点击录制）';
+
+          input.addEventListener('focus', () => {
+            if (input.dataset.manual !== '1') {
+              enterRecording(input);
+            }
+          });
+
+          input.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            enterManualEdit(input);
+          });
+
+          input.addEventListener('keydown', (e) => {
+            if (input.dataset.recording === '1') {
+              handleRecordedKey(input, e);
+            } else if (input.dataset.manual === '1') {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                delete input.dataset.manual;
+                input.classList.remove('manual');
+                input.blur();
+              } else if (e.key === 'Escape') {
+                delete input.dataset.manual;
+                input.classList.remove('manual');
+                input.blur();
+              }
+            }
+          });
+
+          input.addEventListener('keyup', (e) => {
+            if (input.dataset.recording !== '1') return;
+            if (e.key === 'PrintScreen' || e.code === 'PrintScreen') {
+              handleRecordedKey(input, e);
+              return;
+            }
+            if (isModifierOnlyEvent(e)) {
+              const mods = formatModifiers(e);
+              input.placeholder = mods.length ? (mods.join('+') + '+...') : '请按下快捷键...';
+            }
+          });
+
+          input.addEventListener('input', () => {
+            if (input.dataset.manual === '1') {
+              setDirty(true);
+              checkHotkeyConflicts();
+            }
+          });
+
+          input.addEventListener('blur', () => {
+            if (input.dataset.recording === '1') {
+              exitRecording(input, true);
+            }
+            if (input.dataset.manual === '1') {
+              delete input.dataset.manual;
+              input.classList.remove('manual');
+              checkHotkeyConflicts();
+            }
+          });
+
+          const actions = document.createElement('div');
+          actions.className = 'hotkey-actions';
+
+          const btnRec = document.createElement('button');
+          btnRec.type = 'button';
+          btnRec.className = 'btn-sm btn-record';
+          btnRec.textContent = '录制';
+          btnRec.addEventListener('mousedown', (e) => e.preventDefault());
+          btnRec.addEventListener('click', () => enterRecording(input));
+
+          const btnEdit = document.createElement('button');
+          btnEdit.type = 'button';
+          btnEdit.className = 'btn-sm';
+          btnEdit.textContent = '编辑';
+          btnEdit.title = '手动编辑快捷键文本';
+          btnEdit.addEventListener('mousedown', (e) => e.preventDefault());
+          btnEdit.addEventListener('click', () => enterManualEdit(input));
+
+          const btnClear = document.createElement('button');
+          btnClear.type = 'button';
+          btnClear.className = 'btn-sm danger';
+          btnClear.textContent = '禁用';
+          btnClear.addEventListener('mousedown', (e) => e.preventDefault());
+          btnClear.addEventListener('click', () => {
+            if (input.dataset.recording === '1') exitRecording(input, false);
+            delete input.dataset.manual;
+            input.classList.remove('manual');
+            input.value = '';
+            setDirty(true);
+            checkHotkeyConflicts();
+          });
+
+          actions.appendChild(btnRec);
+          actions.appendChild(btnEdit);
+          actions.appendChild(btnClear);
+
+          row.appendChild(labelBox);
+          row.appendChild(input);
+          row.appendChild(actions);
+          list.appendChild(row);
+        }
+      }
+
+      function renderStatus(status) {
+        if (!status) return;
+        document.getElementById('versionBadge').textContent = status.version || 'dev';
+
+        const pillDaemon = document.getElementById('pillDaemon');
+        const daemonText = document.getElementById('daemonText');
+        if (status.daemon_running) {
+          pillDaemon.className = 'pill ok';
+          daemonText.textContent = status.active_state && status.active_state !== 'idle'
+            ? ('守护进程运行中 (' + status.active_state + ')')
+            : '守护进程运行中';
+        } else {
+          pillDaemon.className = 'pill warn';
+          daemonText.textContent = '守护进程未运行';
+        }
+
+        const pillFFmpeg = document.getElementById('pillFFmpeg');
+        const ffmpegText = document.getElementById('ffmpegText');
+        if (status.has_ffmpeg) {
+          pillFFmpeg.className = 'pill ok';
+          ffmpegText.textContent = 'FFmpeg 已就绪';
+        } else {
+          pillFFmpeg.className = 'pill warn';
+          ffmpegText.textContent = '内置纯 Go AVI';
+        }
+
+        const pillBackend = document.getElementById('pillBackend');
+        const backendText = document.getElementById('backendText');
+        if (status.backend) {
+          pillBackend.style.display = 'inline-flex';
+          backendText.textContent = '后端: ' + status.backend;
+        } else {
+          pillBackend.style.display = 'none';
+        }
+
+        const pathText = status.config_path || '未指定配置文件';
+        document.getElementById('configPathText').textContent = pathText;
+        document.getElementById('pillConfigPath').title = pathText;
+      }
+
+      function populateForm(cfg) {
+        if (!cfg) return;
+        const hk = cfg.hotkeys || {};
+        for (const def of HOTKEY_DEFS) {
+          const el = document.getElementById('hk_' + def.key);
+          if (el) el.value = hk[def.key] || '';
+        }
+        checkHotkeyConflicts();
+
+        document.getElementById('output_dir').value = cfg.output_dir || '';
+        document.getElementById('filename_pattern').value = cfg.filename_pattern || '';
+        const imgFmt = (cfg.image_format || 'png').toLowerCase() === 'jpeg' ? 'jpg' : (cfg.image_format || 'png').toLowerCase();
+        setSelectValue('image_format', imgFmt);
+        document.getElementById('jpeg_quality').value = cfg.jpeg_quality ?? 92;
+        document.getElementById('jpeg_quality_val').textContent = document.getElementById('jpeg_quality').value;
+        setSelectValue('default_shot_action', cfg.default_shot_action || 'copy');
+        document.getElementById('cursor_in_shot').checked = Boolean(cfg.cursor_in_shot);
+        document.getElementById('cursor_in_recording').checked = Boolean(cfg.cursor_in_recording);
+        document.getElementById('notify').checked = Boolean(cfg.notify);
+
+        const gif = cfg.gif || {};
+        setSelectValue('gif_format', gif.format || 'gif');
+        document.getElementById('gif_fps').value = gif.fps ?? 15;
+        document.getElementById('gif_fps_val').textContent = document.getElementById('gif_fps').value;
+        setSelectValue('gif_scale', gif.scale ?? 1);
+        setSelectValue('gif_max_colors', gif.max_colors ?? 256);
+        document.getElementById('gif_dither').checked = Boolean(gif.dither);
+        document.getElementById('gif_max_duration_sec').value = gif.max_duration_sec ?? 60;
+
+        const lng = cfg.long || {};
+        document.getElementById('long_auto_scroll').checked = Boolean(lng.auto_scroll);
+        document.getElementById('long_scroll_ticks').value = lng.scroll_ticks ?? 4;
+        document.getElementById('long_scroll_delay_ms').value = lng.scroll_delay_ms ?? 320;
+        document.getElementById('long_manual_poll_ms').value = lng.manual_poll_ms ?? 100;
+        document.getElementById('long_max_frames').value = lng.max_frames ?? 120;
+        document.getElementById('long_max_height').value = lng.max_height ?? 30000;
+
+        const vid = cfg.video || {};
+        setSelectValue('video_format', vid.format || 'mp4');
+        document.getElementById('video_fps').value = vid.fps ?? 30;
+        document.getElementById('video_fps_val').textContent = document.getElementById('video_fps').value;
+        document.getElementById('video_crf').value = vid.crf ?? 23;
+        document.getElementById('video_crf_val').textContent = document.getElementById('video_crf').value;
+        setSelectValue('video_preset', vid.preset || 'ultrafast');
+        document.getElementById('video_max_duration_sec').value = vid.max_duration_sec ?? 600;
+        document.getElementById('video_audio').checked = Boolean(vid.audio);
+        document.getElementById('video_audio_source').value = vid.audio_source || '';
+        document.getElementById('video_jpeg_quality').value = vid.jpeg_quality ?? 82;
+        document.getElementById('video_jpeg_quality_val').textContent = document.getElementById('video_jpeg_quality').value;
+
+        setDirty(false);
+      }
+
+      function numVal(id, fallback) {
+        const v = Number(document.getElementById(id).value);
+        return Number.isFinite(v) ? v : fallback;
+      }
+
+      function collectForm() {
+        if (activeRecordingInput) exitRecording(activeRecordingInput, true);
+        return {
+          output_dir: document.getElementById('output_dir').value.trim(),
+          filename_pattern: document.getElementById('filename_pattern').value.trim(),
+          image_format: document.getElementById('image_format').value,
+          jpeg_quality: Math.round(numVal('jpeg_quality', 92)),
+          default_shot_action: document.getElementById('default_shot_action').value,
+          cursor_in_shot: document.getElementById('cursor_in_shot').checked,
+          cursor_in_recording: document.getElementById('cursor_in_recording').checked,
+          notify: document.getElementById('notify').checked,
+          hotkeys: {
+            region: document.getElementById('hk_region').value.trim(),
+            fullscreen: document.getElementById('hk_fullscreen').value.trim(),
+            gif: document.getElementById('hk_gif').value.trim(),
+            long: document.getElementById('hk_long').value.trim(),
+            video: document.getElementById('hk_video').value.trim(),
+            pin: document.getElementById('hk_pin').value.trim(),
+            stop: document.getElementById('hk_stop').value.trim()
+          },
+          gif: {
+            format: document.getElementById('gif_format').value,
+            fps: Math.round(numVal('gif_fps', 15)),
+            scale: numVal('gif_scale', 1.0),
+            max_colors: Math.round(numVal('gif_max_colors', 256)),
+            dither: document.getElementById('gif_dither').checked,
+            max_duration_sec: Math.round(numVal('gif_max_duration_sec', 60))
+          },
+          long: {
+            auto_scroll: document.getElementById('long_auto_scroll').checked,
+            scroll_ticks: Math.round(numVal('long_scroll_ticks', 4)),
+            scroll_delay_ms: Math.round(numVal('long_scroll_delay_ms', 320)),
+            manual_poll_ms: Math.round(numVal('long_manual_poll_ms', 100)),
+            max_frames: Math.round(numVal('long_max_frames', 120)),
+            max_height: Math.round(numVal('long_max_height', 30000))
+          },
+          video: {
+            format: document.getElementById('video_format').value,
+            fps: Math.round(numVal('video_fps', 30)),
+            crf: Math.round(numVal('video_crf', 23)),
+            preset: document.getElementById('video_preset').value,
+            max_duration_sec: Math.round(numVal('video_max_duration_sec', 600)),
+            audio: document.getElementById('video_audio').checked,
+            audio_source: document.getElementById('video_audio_source').value.trim(),
+            jpeg_quality: Math.round(numVal('video_jpeg_quality', 82))
+          }
+        };
+      }
+
+      async function loadAll(silent = false) {
+        try {
+          const data = await apiFetch('/api/config');
+          renderStatus(data.status);
+          populateForm(data.config);
+          if (!silent) showToast('已加载最新配置与状态', 'info');
+        } catch (err) {
+          showToast('加载配置失败：' + err.message, 'error');
+        }
+      }
+
+      async function saveConfig() {
+        const btn = document.getElementById('btnSave');
+        btn.disabled = true;
+        try {
+          const payload = collectForm();
+          const data = await apiFetch('/api/config', {
+            method: 'PUT',
+            body: JSON.stringify(payload)
+          });
+          if (data.config) populateForm(data.config);
+          showToast(data.message || '配置已保存并立即生效', 'success');
+        } catch (err) {
+          showToast('保存失败：' + err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function resetConfig() {
+        if (!window.confirm('确认将所有快捷键与参数恢复为默认配置吗？')) return;
+        const btn = document.getElementById('btnReset');
+        btn.disabled = true;
+        try {
+          const data = await apiFetch('/api/reset', { method: 'POST' });
+          if (data.config) populateForm(data.config);
+          showToast(data.message || '已恢复默认配置', 'success');
+        } catch (err) {
+          showToast('恢复默认失败：' + err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function triggerAction(action, btn) {
+        if (btn) btn.disabled = true;
+        try {
+          const data = await apiFetch('/api/action', {
+            method: 'POST',
+            body: JSON.stringify({ action })
+          });
+          showToast(data.message || ('已触发：' + action), 'success');
+        } catch (err) {
+          showToast('操作失败：' + err.message, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      function init() {
+        buildHotkeyRows();
+        bindSlider('jpeg_quality');
+        bindSlider('gif_fps');
+        bindSlider('video_fps');
+        bindSlider('video_crf');
+        bindSlider('video_jpeg_quality');
+
+        document.getElementById('settingsForm').addEventListener('change', () => setDirty(true));
+        document.getElementById('settingsForm').addEventListener('input', (e) => {
+          if (!e.target.classList.contains('hotkey-input')) setDirty(true);
+        });
+
+        document.getElementById('btnSave').addEventListener('click', saveConfig);
+        document.getElementById('btnReset').addEventListener('click', resetConfig);
+        document.getElementById('btnRefresh').addEventListener('click', () => loadAll(false));
+
+        document.querySelectorAll('[data-action]').forEach((btn) => {
+          btn.addEventListener('click', () => triggerAction(btn.dataset.action, btn));
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if (activeRecordingInput) return;
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveConfig();
+          }
+        });
+
+        loadAll(true);
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

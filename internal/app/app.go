@@ -23,7 +23,9 @@ import (
 	"flashsnap/internal/encode"
 	"flashsnap/internal/ipc"
 	"flashsnap/internal/platform"
+	"flashsnap/internal/settings"
 	"flashsnap/internal/stitch"
+	"flashsnap/internal/tray"
 )
 
 // ShotOptions controls static screenshot capture.
@@ -83,7 +85,7 @@ type VideoCaptureOptions struct {
 	CopyURI       bool
 }
 
-// App orchestrates flashsnap workflows, daemon mode, hotkeys, IPC, and clipboard ownership.
+// App orchestrates flashsnap workflows, daemon mode, hotkeys, IPC, tray, settings UI, and clipboard ownership.
 type App struct {
 	cfgMu    sync.RWMutex
 	cfg      *config.Config
@@ -91,6 +93,8 @@ type App struct {
 	be       platform.Backend
 	sockPath string
 	isDaemon bool
+	version  string
+	noTray   bool
 
 	busy atomic.Bool
 
@@ -100,6 +104,14 @@ type App struct {
 
 	clipMu     sync.Mutex
 	clipCancel context.CancelFunc
+
+	trayMu   sync.Mutex
+	trayInst tray.Tray
+
+	settingsMu  sync.Mutex
+	settingsSrv *settings.Server
+
+	reloadCh chan struct{}
 }
 
 // New initializes the application with config and platform backend.
@@ -118,11 +130,39 @@ func New(cfgPath string, isDaemon bool) (*App, error) {
 		be:       be,
 		sockPath: ipc.SocketPath(),
 		isDaemon: isDaemon,
+		version:  "1.0.0",
+		reloadCh: make(chan struct{}, 4),
 	}, nil
 }
 
-// Close releases platform resources and any active clipboard holder.
+// SetVersion sets the application version string displayed in status and settings UI.
+func (a *App) SetVersion(v string) {
+	if v != "" {
+		a.version = v
+	}
+}
+
+// SetNoTray disables the system tray icon in daemon mode when true.
+func (a *App) SetNoTray(v bool) {
+	a.noTray = v
+}
+
+// Close releases platform resources, tray icon, settings server, and any active clipboard holder.
 func (a *App) Close() error {
+	a.settingsMu.Lock()
+	if a.settingsSrv != nil {
+		_ = a.settingsSrv.Close()
+		a.settingsSrv = nil
+	}
+	a.settingsMu.Unlock()
+
+	a.trayMu.Lock()
+	if a.trayInst != nil {
+		_ = a.trayInst.Close()
+		a.trayInst = nil
+	}
+	a.trayMu.Unlock()
+
 	a.clipMu.Lock()
 	if a.clipCancel != nil {
 		a.clipCancel()
@@ -175,6 +215,7 @@ func (a *App) setActive(mode string, cancel context.CancelFunc) {
 	a.activeMode = mode
 	a.activeStop = cancel
 	a.activeMu.Unlock()
+	a.refreshTray()
 }
 
 func (a *App) clearActive() {
@@ -182,6 +223,160 @@ func (a *App) clearActive() {
 	a.activeMode = ""
 	a.activeStop = nil
 	a.activeMu.Unlock()
+	a.refreshTray()
+}
+
+func (a *App) refreshTray() {
+	a.trayMu.Lock()
+	t := a.trayInst
+	a.trayMu.Unlock()
+	if t != nil {
+		t.Refresh()
+	}
+}
+
+func (a *App) trayBackend() string {
+	a.trayMu.Lock()
+	t := a.trayInst
+	a.trayMu.Unlock()
+	if t == nil {
+		return "disabled"
+	}
+	return t.Backend()
+}
+
+func (a *App) triggerReload() {
+	if a.reloadCh != nil {
+		select {
+		case a.reloadCh <- struct{}{}:
+		default:
+		}
+	}
+	a.refreshTray()
+}
+
+// OpenSettings lazily starts the local loopback visual settings web UI and optionally opens it in the browser.
+func (a *App) OpenSettings(ctx context.Context, openBrowser bool) (string, error) {
+	a.settingsMu.Lock()
+	if a.settingsSrv == nil {
+		a.settingsSrv = settings.NewServer(settings.Hooks{
+			LoadConfig: func() (*config.Config, string, error) {
+				return a.Config(), a.cfgPath, nil
+			},
+			SaveConfig: func(cfg *config.Config) error {
+				if err := config.Save(a.cfgPath, cfg); err != nil {
+					return err
+				}
+				if err := a.ReloadConfig(); err != nil {
+					return err
+				}
+				if a.isDaemon {
+					a.triggerReload()
+				} else if ipc.IsRunning(a.sockPath) {
+					_, _ = ipc.Send(a.sockPath, ipc.Request{Action: "reload"}, 2*time.Second)
+				}
+				return nil
+			},
+			ResetConfig: func() (*config.Config, error) {
+				def := config.Default()
+				if err := config.Save(a.cfgPath, def); err != nil {
+					return nil, err
+				}
+				if err := a.ReloadConfig(); err != nil {
+					return nil, err
+				}
+				if a.isDaemon {
+					a.triggerReload()
+				} else if ipc.IsRunning(a.sockPath) {
+					_, _ = ipc.Send(a.sockPath, ipc.Request{Action: "reload"}, 2*time.Second)
+				}
+				return a.Config(), nil
+			},
+			TriggerAction: func(action string) (string, error) {
+				switch action {
+				case "open-dir":
+					dir := a.Config().OutputDir
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						return "", err
+					}
+					if err := settings.OpenPath(dir); err != nil {
+						return "", err
+					}
+					return "已打开保存目录: " + dir, nil
+				case "install-autostart":
+					desktop, service, err := InstallAutostart()
+					if err != nil {
+						return "", err
+					}
+					if service != "" {
+						return fmt.Sprintf("已配置开机自启: %s (%s)", desktop, service), nil
+					}
+					return "已配置开机自启: " + desktop, nil
+				case "stop":
+					if a.isDaemon {
+						if a.StopActive() {
+							return "已停止当前录制", nil
+						}
+						return "当前没有进行中的录制", nil
+					}
+					if ipc.IsRunning(a.sockPath) {
+						resp, err := ipc.Send(a.sockPath, ipc.Request{Action: "stop"}, 2*time.Second)
+						if err != nil {
+							return "", err
+						}
+						return resp.Message, nil
+					}
+					return "守护进程未运行", nil
+				case "region", "fullscreen", "gif", "apng", "long", "video", "pin":
+					if a.isDaemon {
+						go a.dispatchAction(ctx, action)
+						return "已触发 " + action, nil
+					}
+					if ipc.IsRunning(a.sockPath) {
+						resp, err := ipc.Send(a.sockPath, ipc.Request{
+							Action:  "trigger",
+							Payload: map[string]string{"mode": action},
+						}, 2*time.Second)
+						if err == nil && resp.OK {
+							return "已通过守护进程触发 " + action, nil
+						}
+					}
+					go a.dispatchAction(ctx, action)
+					return "已触发 " + action, nil
+				default:
+					return "", fmt.Errorf("未知操作: %s", action)
+				}
+			},
+			GetStatus: func() settings.StatusInfo {
+				running := a.isDaemon || ipc.IsRunning(a.sockPath)
+				beName := ""
+				if a.be != nil {
+					beName = a.be.Name()
+				}
+				return settings.StatusInfo{
+					Version:       a.version,
+					Backend:       beName,
+					ConfigPath:    a.cfgPath,
+					DaemonRunning: running,
+					ActiveState:   a.activeStatus(),
+					HasFFmpeg:     encode.HasFFmpeg(),
+				}
+			},
+		})
+	}
+	srv := a.settingsSrv
+	a.settingsMu.Unlock()
+
+	url, err := srv.Start(ctx)
+	if err != nil {
+		return "", err
+	}
+	if openBrowser {
+		if berr := settings.OpenBrowser(url); berr != nil {
+			log.Printf("[settings] open browser failed (%v); URL: %s", berr, url)
+		}
+	}
+	return url, nil
 }
 
 func (a *App) activeStatus() string {
@@ -1183,13 +1378,77 @@ loop:
 	return actualPath, nil
 }
 
-// RunDaemon starts the ultra-light background hotkey + IPC + clipboard daemon.
+// RunDaemon starts the ultra-light background hotkey + system tray + IPC + clipboard daemon.
 func (a *App) RunDaemon(ctx context.Context) error {
 	// Keep idle daemon memory footprint tiny.
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(64 << 20)
 
-	reloadCh := make(chan struct{}, 4)
+	daemonCtx, daemonCancel := context.WithCancel(ctx)
+	defer daemonCancel()
+
+	if a.reloadCh == nil {
+		a.reloadCh = make(chan struct{}, 4)
+	}
+	reloadCh := a.reloadCh
+
+	// Start system tray icon (SNI D-Bus preferred, automatic XEmbed fallback) unless disabled.
+	if !a.noTray {
+		t, tErr := tray.Start(daemonCtx, tray.Callbacks{
+			OnAction: func(act tray.Action) {
+				switch act {
+				case tray.ActionQuit:
+					log.Printf("[tray] quit requested")
+					daemonCancel()
+				case tray.ActionSettings:
+					go func() {
+						if url, err := a.OpenSettings(daemonCtx, true); err != nil {
+							log.Printf("[settings] failed: %v", err)
+							a.notify("flashsnap error", err.Error())
+						} else {
+							log.Printf("[settings] opened %s", url)
+						}
+					}()
+				case tray.ActionOpenDir:
+					go func() {
+						dir := a.Config().OutputDir
+						_ = os.MkdirAll(dir, 0o755)
+						if err := settings.OpenPath(dir); err != nil {
+							log.Printf("[tray] open dir failed: %v", err)
+						}
+					}()
+				case tray.ActionStop:
+					a.StopActive()
+				default:
+					go a.dispatchAction(daemonCtx, string(act))
+				}
+			},
+			GetState: func() tray.MenuState {
+				mode := a.activeStatus()
+				return tray.MenuState{
+					Recording:  mode != "idle",
+					ActiveMode: strings.ToUpper(mode),
+					Hotkeys:    a.Config().HotkeyMap(),
+				}
+			},
+		})
+		if tErr != nil {
+			log.Printf("[tray] unavailable: %v", tErr)
+		} else {
+			a.trayMu.Lock()
+			a.trayInst = t
+			a.trayMu.Unlock()
+			log.Printf("[tray] active (backend=%s)", t.Backend())
+			defer func() {
+				a.trayMu.Lock()
+				if a.trayInst != nil {
+					_ = a.trayInst.Close()
+					a.trayInst = nil
+				}
+				a.trayMu.Unlock()
+			}()
+		}
+	}
 
 	srv, err := ipc.Listen(a.sockPath, func(req ipc.Request) ipc.Response {
 		switch req.Action {
@@ -1199,6 +1458,7 @@ func (a *App) RunDaemon(ctx context.Context) error {
 			cfg := a.Config()
 			data := map[string]string{
 				"backend": a.be.Name(),
+				"tray":    a.trayBackend(),
 				"state":   a.activeStatus(),
 				"config":  a.cfgPath,
 				"ffmpeg":  strconv.FormatBool(encode.HasFFmpeg()),
@@ -1217,11 +1477,15 @@ func (a *App) RunDaemon(ctx context.Context) error {
 			if err := a.ReloadConfig(); err != nil {
 				return ipc.Response{OK: false, Message: err.Error()}
 			}
-			select {
-			case reloadCh <- struct{}{}:
-			default:
-			}
+			a.triggerReload()
 			return ipc.Response{OK: true, Message: "reloaded config and hotkeys"}
+		case "settings":
+			openBrowser := req.Payload["no_open"] != "true"
+			url, err := a.OpenSettings(daemonCtx, openBrowser)
+			if err != nil {
+				return ipc.Response{OK: false, Message: err.Error()}
+			}
+			return ipc.Response{OK: true, Message: url, Data: map[string]string{"url": url}}
 		case "set-clipboard":
 			a.serveClipboardInDaemon(platform.ClipboardPayload{
 				PNG:     req.Data,
@@ -1231,7 +1495,7 @@ func (a *App) RunDaemon(ctx context.Context) error {
 			return ipc.Response{OK: true, Message: "clipboard updated"}
 		case "trigger":
 			mode := req.Payload["mode"]
-			go a.dispatchAction(ctx, mode)
+			go a.dispatchAction(daemonCtx, mode)
 			return ipc.Response{OK: true, Message: "triggered " + mode}
 		default:
 			return ipc.Response{OK: false, Message: "unknown action: " + req.Action}
@@ -1243,22 +1507,22 @@ func (a *App) RunDaemon(ctx context.Context) error {
 	defer srv.Close()
 
 	go func() {
-		if err := srv.Serve(ctx); err != nil && ctx.Err() == nil {
+		if err := srv.Serve(daemonCtx); err != nil && daemonCtx.Err() == nil {
 			log.Printf("[ipc] server error: %v", err)
 		}
 	}()
 
-	log.Printf("[flashsnap] daemon started (backend=%s, socket=%s, config=%s)", a.be.Name(), a.sockPath, a.cfgPath)
+	log.Printf("[flashsnap] daemon started (backend=%s, tray=%s, socket=%s, config=%s)", a.be.Name(), a.trayBackend(), a.sockPath, a.cfgPath)
 
 	for {
 		bindings := a.hotkeyBindings()
-		hkCtx, hkCancel := context.WithCancel(ctx)
+		hkCtx, hkCancel := context.WithCancel(daemonCtx)
 		events, err := a.be.ListenHotkeys(hkCtx, bindings)
 		if err != nil {
 			hkCancel()
-			log.Printf("[hotkey] listen failed: %v (IPC still active)", err)
+			log.Printf("[hotkey] listen failed: %v (IPC/tray still active)", err)
 			select {
-			case <-ctx.Done():
+			case <-daemonCtx.Done():
 				return nil
 			case <-reloadCh:
 				continue
@@ -1268,7 +1532,7 @@ func (a *App) RunDaemon(ctx context.Context) error {
 		reloading := false
 		for !reloading {
 			select {
-			case <-ctx.Done():
+			case <-daemonCtx.Done():
 				hkCancel()
 				return nil
 			case <-reloadCh:
@@ -1286,7 +1550,7 @@ func (a *App) RunDaemon(ctx context.Context) error {
 					a.StopActive()
 					continue
 				}
-				go a.dispatchAction(ctx, ev.Name)
+				go a.dispatchAction(daemonCtx, ev.Name)
 			}
 		}
 	}

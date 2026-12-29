@@ -74,6 +74,8 @@ func run(args []string) error {
 		return cmdStop()
 	case "status":
 		return cmdStatus(rest)
+	case "settings", "ui", "gui", "prefs":
+		return cmdSettings(rest)
 	case "config":
 		return cmdConfig(rest)
 	case "install-autostart":
@@ -153,6 +155,7 @@ func parseRegion(spec string) (platform.Rect, error) {
 func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to config.json")
+	noTray := fs.Bool("no-tray", false, "disable system tray icon")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -164,6 +167,8 @@ func cmdDaemon(args []string) error {
 		return err
 	}
 	defer a.Close()
+	a.SetVersion(version)
+	a.SetNoTray(*noTray)
 
 	// Support SIGHUP live config/hotkey reload.
 	sighup := make(chan os.Signal, 1)
@@ -175,6 +180,45 @@ func cmdDaemon(args []string) error {
 	}()
 
 	return a.RunDaemon(ctx)
+}
+
+func cmdSettings(args []string) error {
+	fs := flag.NewFlagSet("settings", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to config.json")
+	noOpen := fs.Bool("no-open", false, "print settings URL without opening browser")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	// If daemon is running and no custom config path was passed, delegate to daemon.
+	if *cfgPath == "" && ipc.IsRunning(ipc.SocketPath()) {
+		resp, err := ipc.Send(ipc.SocketPath(), ipc.Request{
+			Action:  "settings",
+			Payload: map[string]string{"no_open": strconv.FormatBool(*noOpen)},
+		}, 3*time.Second)
+		if err == nil && resp.OK {
+			fmt.Printf("Settings UI: %s\n", resp.Data["url"])
+			return nil
+		}
+	}
+
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	a, err := app.New(*cfgPath, false)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	a.SetVersion(version)
+
+	url, err := a.OpenSettings(ctx, !*noOpen)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Settings UI running at: %s\nPress Ctrl+C to close.\n", url)
+	<-ctx.Done()
+	return nil
 }
 
 func cmdShot(args []string) error {
@@ -510,6 +554,9 @@ func cmdStatus(args []string) error {
 		if resp, err := ipc.Send(sock, ipc.Request{Action: "status"}, 2*time.Second); err == nil && resp.OK {
 			fmt.Printf("State:   %s\n", resp.Data["state"])
 			fmt.Printf("Backend: %s\n", resp.Data["backend"])
+			if t := resp.Data["tray"]; t != "" {
+				fmt.Printf("Tray:    %s\n", t)
+			}
 			fmt.Printf("Config:  %s\n", resp.Data["config"])
 		}
 	}
@@ -712,7 +759,8 @@ func printHelp() {
 
 USAGE:
   flashsnap                         Interactive region screenshot (delegates to daemon if running)
-  flashsnap daemon                  Run lightweight background daemon with global hotkeys (~8-12 MB RSS)
+  flashsnap daemon [--no-tray]      Run lightweight background daemon with system tray & global hotkeys
+  flashsnap settings [--no-open]    Open visual settings page (hotkey recorder & all capture options)
   flashsnap shot [flags]            Static screenshot (region / --full / --monitor N / --region X,Y,W,H)
   flashsnap gif [flags]             Animated GIF / lossless 24-bit APNG capture (--format gif|apng)
   flashsnap long [flags]            Long scrolling screenshot (auto-scroll or --manual)
