@@ -1,0 +1,1295 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"flashsnap/internal/backend"
+	"flashsnap/internal/config"
+	"flashsnap/internal/encode"
+	"flashsnap/internal/ipc"
+	"flashsnap/internal/platform"
+	"flashsnap/internal/stitch"
+)
+
+// ShotOptions controls static screenshot capture.
+type ShotOptions struct {
+	FullScreen    bool
+	MonitorIndex  int // -1 = none
+	Region        platform.Rect
+	Delay         time.Duration
+	IncludeCursor *bool
+	Copy          bool
+	Save          bool
+	CopyAndSave   bool
+	Pin           bool
+	Format        string
+	OutputPath    string
+}
+
+// GIFCaptureOptions controls GIF / APNG animated capture.
+type GIFCaptureOptions struct {
+	Region        platform.Rect
+	FPS           int
+	MaxDuration   time.Duration
+	Scale         float64
+	MaxColors     int
+	Dither        *bool
+	Format        string // "gif" or "apng"
+	IncludeCursor *bool
+	OutputPath    string
+	CopyURI       bool
+}
+
+// LongCaptureOptions controls long scrolling screenshot capture.
+type LongCaptureOptions struct {
+	Region        platform.Rect
+	Manual        *bool
+	ScrollTicks   int
+	ScrollDelayMs int
+	MaxFrames     int
+	MaxHeight     int
+	OutputPath    string
+	CopyImage     bool
+	Format        string
+}
+
+// VideoCaptureOptions controls screen video recording.
+type VideoCaptureOptions struct {
+	Region        platform.Rect
+	FPS           int
+	MaxDuration   time.Duration
+	Format        string
+	CRF           int
+	Preset        string
+	Audio         *bool
+	AudioSource   string
+	IncludeCursor *bool
+	OutputPath    string
+	CopyURI       bool
+}
+
+// App orchestrates flashsnap workflows, daemon mode, hotkeys, IPC, and clipboard ownership.
+type App struct {
+	cfgMu    sync.RWMutex
+	cfg      *config.Config
+	cfgPath  string
+	be       platform.Backend
+	sockPath string
+	isDaemon bool
+
+	busy atomic.Bool
+
+	activeMu   sync.Mutex
+	activeStop context.CancelFunc
+	activeMode string
+
+	clipMu     sync.Mutex
+	clipCancel context.CancelFunc
+}
+
+// New initializes the application with config and platform backend.
+func New(cfgPath string, isDaemon bool) (*App, error) {
+	cfg, resolvedPath, err := config.EnsureDefault(cfgPath)
+	if err != nil && cfg == nil {
+		return nil, err
+	}
+	be, err := backend.New()
+	if err != nil {
+		return nil, fmt.Errorf("init display backend: %w", err)
+	}
+	return &App{
+		cfg:      cfg,
+		cfgPath:  resolvedPath,
+		be:       be,
+		sockPath: ipc.SocketPath(),
+		isDaemon: isDaemon,
+	}, nil
+}
+
+// Close releases platform resources and any active clipboard holder.
+func (a *App) Close() error {
+	a.clipMu.Lock()
+	if a.clipCancel != nil {
+		a.clipCancel()
+		a.clipCancel = nil
+	}
+	a.clipMu.Unlock()
+	if a.be != nil {
+		return a.be.Close()
+	}
+	return nil
+}
+
+func (a *App) Config() *config.Config {
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	cp := *a.cfg
+	return &cp
+}
+
+func (a *App) ConfigPath() string        { return a.cfgPath }
+func (a *App) Backend() platform.Backend { return a.be }
+func (a *App) SocketPath() string        { return a.sockPath }
+
+// ReloadConfig reloads config from disk.
+func (a *App) ReloadConfig() error {
+	cfg, err := config.Load(a.cfgPath)
+	if err != nil {
+		return err
+	}
+	a.cfgMu.Lock()
+	a.cfg = cfg
+	a.cfgMu.Unlock()
+	return nil
+}
+
+// StopActive cancels any running GIF / Long / Video capture so it finalizes and saves immediately.
+func (a *App) StopActive() bool {
+	a.activeMu.Lock()
+	fn := a.activeStop
+	a.activeMu.Unlock()
+	if fn != nil {
+		fn()
+		return true
+	}
+	return false
+}
+
+func (a *App) setActive(mode string, cancel context.CancelFunc) {
+	a.activeMu.Lock()
+	a.activeMode = mode
+	a.activeStop = cancel
+	a.activeMu.Unlock()
+}
+
+func (a *App) clearActive() {
+	a.activeMu.Lock()
+	a.activeMode = ""
+	a.activeStop = nil
+	a.activeMu.Unlock()
+}
+
+func (a *App) activeStatus() string {
+	a.activeMu.Lock()
+	defer a.activeMu.Unlock()
+	if a.activeMode == "" {
+		return "idle"
+	}
+	return a.activeMode
+}
+
+// SetClipboard writes payload to clipboard:
+// - inside daemon: serves directly in a managed goroutine (zero extra process)
+// - in CLI mode: hands off to running daemon via IPC if available, else spawns lightweight helper
+func (a *App) SetClipboard(payload platform.ClipboardPayload) error {
+	if a.isDaemon {
+		a.serveClipboardInDaemon(payload)
+		return nil
+	}
+	if ipc.IsRunning(a.sockPath) {
+		req := ipc.Request{
+			Action:  "set-clipboard",
+			Payload: map[string]string{"text": payload.Text, "uri": payload.FileURI},
+			Data:    payload.PNG,
+		}
+		if resp, err := ipc.Send(a.sockPath, req, 3*time.Second); err == nil && resp.OK {
+			return nil
+		}
+	}
+	return a.be.SetClipboard(payload)
+}
+
+func (a *App) serveClipboardInDaemon(payload platform.ClipboardPayload) {
+	a.clipMu.Lock()
+	if a.clipCancel != nil {
+		a.clipCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.clipCancel = cancel
+	a.clipMu.Unlock()
+
+	go func() {
+		if err := a.be.ServeClipboard(ctx, payload); err != nil && ctx.Err() == nil {
+			log.Printf("[clipboard] error: %v", err)
+		}
+	}()
+}
+
+func (a *App) copyRGBA(img *image.RGBA) error {
+	pngBytes, err := encode.EncodePNG(img, true)
+	if err != nil {
+		return err
+	}
+	payload := platform.ClipboardPayload{PNG: pngBytes}
+	if runtime.GOOS == "windows" {
+		if bmp, berr := encode.EncodeBMP(img); berr == nil {
+			payload.BMP = bmp
+		}
+	}
+	return a.SetClipboard(payload)
+}
+
+func (a *App) copyFilePath(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	return a.SetClipboard(platform.ClipboardPayload{
+		FileURI: "file://" + abs,
+		Text:    abs,
+	})
+}
+
+func (a *App) notify(title, body string) {
+	cfg := a.Config()
+	if !cfg.Notify {
+		return
+	}
+	if _, err := exec.LookPath("notify-send"); err != nil {
+		return
+	}
+	go func() {
+		_ = exec.Command("notify-send", "-a", "flashsnap", "-t", "2800", title, body).Run()
+	}()
+}
+
+// CaptureShot executes static screenshot capture (interactive or non-interactive)
+// and seamlessly dispatches to GIF/APNG/Long/Video/Pin if chosen in the overlay toolbar.
+func (a *App) CaptureShot(ctx context.Context, opts ShotOptions) (string, error) {
+	cfg := a.Config()
+	if opts.Delay > 0 {
+		select {
+		case <-time.After(opts.Delay):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+
+	includeCursor := cfg.CursorInShot
+	if opts.IncludeCursor != nil {
+		includeCursor = *opts.IncludeCursor
+	}
+	format := cfg.ImageFormat
+	if opts.Format != "" {
+		format = opts.Format
+	}
+
+	// Non-interactive direct capture paths (fullscreen, monitor, explicit region)
+	if opts.FullScreen || opts.MonitorIndex >= 0 || !opts.Region.Empty() {
+		region := opts.Region
+		if opts.MonitorIndex >= 0 {
+			mons, err := a.be.Monitors()
+			if err != nil {
+				return "", err
+			}
+			if opts.MonitorIndex >= len(mons) {
+				return "", fmt.Errorf("monitor index %d out of range (found %d)", opts.MonitorIndex, len(mons))
+			}
+			region = mons[opts.MonitorIndex].Bounds
+		} else if opts.FullScreen {
+			b, err := a.be.ScreenBounds()
+			if err != nil {
+				return "", err
+			}
+			region = b
+		}
+		img, err := a.be.CaptureRect(region, includeCursor)
+		if err != nil {
+			return "", err
+		}
+		if opts.Pin {
+			return a.launchPin(img, region)
+		}
+		return a.finalizeStaticImage(img, opts, format)
+	}
+
+	// Interactive overlay selection
+	initialMode := "shot"
+	if opts.Pin {
+		initialMode = "pin"
+	}
+	res, err := a.be.SelectRegion(platform.SelectOptions{
+		InitialMode:      initialMode,
+		ShowWindowSnap:   true,
+		AllowAnnotations: !opts.Pin,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	switch res.Action {
+	case platform.ActionCancel:
+		return "", nil
+	case platform.ActionColor:
+		if err := a.SetClipboard(platform.ClipboardPayload{Text: res.ColorHex}); err != nil {
+			return "", err
+		}
+		msg := fmt.Sprintf("Copied color %s", res.ColorHex)
+		a.notify("flashsnap", msg)
+		return res.ColorHex, nil
+	case platform.ActionGIF:
+		return a.CaptureGIF(ctx, GIFCaptureOptions{Region: res.Region, Format: "gif", CopyURI: true})
+	case platform.ActionAPNG:
+		return a.CaptureGIF(ctx, GIFCaptureOptions{Region: res.Region, Format: "apng", CopyURI: true})
+	case platform.ActionLong:
+		return a.CaptureLong(ctx, LongCaptureOptions{Region: res.Region, CopyImage: true})
+	case platform.ActionVideo:
+		return a.CaptureVideo(ctx, VideoCaptureOptions{Region: res.Region, CopyURI: true})
+	case platform.ActionPin:
+		img := res.Image
+		if img == nil {
+			img, err = a.be.CaptureRect(res.Region, includeCursor)
+			if err != nil {
+				return "", err
+			}
+		}
+		return a.launchPin(img, res.Region)
+	case platform.ActionCopy:
+		img := res.Image
+		if img == nil {
+			img, err = a.be.CaptureRect(res.Region, includeCursor)
+			if err != nil {
+				return "", err
+			}
+		}
+		if opts.Save || opts.OutputPath != "" || cfg.DefaultShotAction == "both" {
+			opts.CopyAndSave = true
+			return a.finalizeStaticImage(img, opts, format)
+		}
+		if cfg.DefaultShotAction == "save" && !opts.Copy {
+			opts.Save = true
+			return a.finalizeStaticImage(img, opts, format)
+		}
+		if err := a.copyRGBA(img); err != nil {
+			return "", err
+		}
+		msg := fmt.Sprintf("Copied %dx%d screenshot to clipboard", img.Bounds().Dx(), img.Bounds().Dy())
+		a.notify("flashsnap", msg)
+		return "clipboard", nil
+	case platform.ActionSave:
+		img := res.Image
+		if img == nil {
+			img, err = a.be.CaptureRect(res.Region, includeCursor)
+			if err != nil {
+				return "", err
+			}
+		}
+		opts.Save = true
+		opts.Copy = false
+		return a.finalizeStaticImage(img, opts, format)
+	case platform.ActionCopyAndSave:
+		img := res.Image
+		if img == nil {
+			img, err = a.be.CaptureRect(res.Region, includeCursor)
+			if err != nil {
+				return "", err
+			}
+		}
+		opts.CopyAndSave = true
+		return a.finalizeStaticImage(img, opts, format)
+	default:
+		return "", nil
+	}
+}
+
+func (a *App) finalizeStaticImage(img *image.RGBA, opts ShotOptions, format string) (string, error) {
+	cfg := a.Config()
+	doCopy := opts.Copy || opts.CopyAndSave
+	doSave := opts.Save || opts.CopyAndSave || opts.OutputPath != ""
+	if !doCopy && !doSave {
+		switch cfg.DefaultShotAction {
+		case "save":
+			doSave = true
+		case "both":
+			doCopy = true
+			doSave = true
+		default:
+			doCopy = true
+		}
+	}
+
+	var savedPath string
+	if doSave {
+		outPath := opts.OutputPath
+		if outPath == "" {
+			var err error
+			outPath, err = cfg.ResolveOutputPath("shot", format)
+			if err != nil {
+				return "", err
+			}
+		}
+		if err := encode.SaveImage(outPath, img, format, cfg.JPEGQuality); err != nil {
+			return "", err
+		}
+		savedPath = outPath
+	}
+
+	if doCopy {
+		if err := a.copyRGBA(img); err != nil {
+			return savedPath, err
+		}
+	}
+
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	switch {
+	case doSave && doCopy:
+		a.notify("flashsnap", fmt.Sprintf("Saved & copied (%dx%d): %s", w, h, filepath.Base(savedPath)))
+		return savedPath, nil
+	case doSave:
+		a.notify("flashsnap", fmt.Sprintf("Saved (%dx%d): %s", w, h, filepath.Base(savedPath)))
+		return savedPath, nil
+	default:
+		a.notify("flashsnap", fmt.Sprintf("Copied (%dx%d) to clipboard", w, h))
+		return "clipboard", nil
+	}
+}
+
+func (a *App) launchPin(img *image.RGBA, pos platform.Rect) (string, error) {
+	if a.isDaemon {
+		go func() {
+			if err := a.be.PinImage(img, pos); err != nil {
+				log.Printf("[pin] error: %v", err)
+			}
+		}()
+		return "pinned", nil
+	}
+	// Detach pin window helper so CLI exits immediately.
+	exe, err := os.Executable()
+	if err != nil {
+		// Fall back to blocking in-process pin.
+		return "pinned", a.be.PinImage(img, pos)
+	}
+	tmp, err := os.CreateTemp("", "flashsnap-pin-*.png")
+	if err != nil {
+		return "pinned", a.be.PinImage(img, pos)
+	}
+	tmpPath := tmp.Name()
+	if err := png.Encode(tmp, img); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return "", err
+	}
+	tmp.Close()
+	cmd := exec.Command(exe, "__pin-serve", "--file", tmpPath, "--x", strconv.Itoa(pos.X), "--y", strconv.Itoa(pos.Y), "--cleanup")
+	if err := cmd.Start(); err != nil {
+		os.Remove(tmpPath)
+		return "", err
+	}
+	_ = cmd.Process.Release()
+	return "pinned", nil
+}
+
+// CaptureGIF records an animated GIF or lossless 24-bit APNG of a region.
+func (a *App) CaptureGIF(ctx context.Context, opts GIFCaptureOptions) (string, error) {
+	cfg := a.Config()
+	format := cfg.GIF.Format
+	if opts.Format != "" {
+		format = strings.ToLower(opts.Format)
+	}
+	if format != "gif" && format != "apng" {
+		format = "gif"
+	}
+
+	region := opts.Region
+	if region.Empty() {
+		res, err := a.be.SelectRegion(platform.SelectOptions{
+			InitialMode:      format,
+			ShowWindowSnap:   true,
+			AllowAnnotations: false,
+		})
+		if err != nil {
+			return "", err
+		}
+		if res.Action == platform.ActionCancel || res.Region.Empty() {
+			return "", nil
+		}
+		region = res.Region
+		if res.Action == platform.ActionAPNG {
+			format = "apng"
+		} else if res.Action == platform.ActionGIF {
+			format = "gif"
+		}
+	}
+	bounds, err := a.be.ScreenBounds()
+	if err == nil {
+		region = region.Clamp(bounds)
+	}
+	if region.Empty() {
+		return "", fmt.Errorf("empty capture region")
+	}
+
+	fps := cfg.GIF.FPS
+	if opts.FPS > 0 {
+		fps = opts.FPS
+	}
+	maxDur := time.Duration(cfg.GIF.MaxDurationSec) * time.Second
+	if opts.MaxDuration > 0 {
+		maxDur = opts.MaxDuration
+	}
+	scale := cfg.GIF.Scale
+	if opts.Scale > 0 {
+		scale = opts.Scale
+	}
+	maxColors := cfg.GIF.MaxColors
+	if opts.MaxColors >= 16 {
+		maxColors = opts.MaxColors
+	}
+	dither := cfg.GIF.Dither
+	if opts.Dither != nil {
+		dither = *opts.Dither
+	}
+	includeCursor := cfg.CursorInRecording
+	if opts.IncludeCursor != nil {
+		includeCursor = *opts.IncludeCursor
+	}
+
+	outPath := opts.OutputPath
+	if outPath == "" {
+		ext := format
+		outPath, err = cfg.ResolveOutputPath(format, ext)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	recCtx, cancel := context.WithCancel(ctx)
+	a.setActive(format, cancel)
+	defer func() {
+		cancel()
+		a.clearActive()
+	}()
+
+	modeLabel := strings.ToUpper(format)
+	overlay, ovErr := a.be.OpenRecordingOverlay(region, platform.HUDState{
+		Mode: modeLabel,
+		FPS:  float64(fps),
+	})
+	if ovErr == nil && overlay != nil {
+		defer overlay.Close()
+	}
+
+	var gifRec *encode.GIFRecorder
+	var apngRec *encode.APNGRecorder
+	if format == "apng" {
+		apngRec = encode.NewAPNGRecorder(fps, scale)
+	} else {
+		gifRec = encode.NewGIFRecorder(encode.GIFOptions{
+			FPS:       fps,
+			Scale:     scale,
+			MaxColors: maxColors,
+			Dither:    dither,
+		})
+	}
+
+	// Reusable capture buffer to minimize GC allocations in tight capture loop.
+	frameBuf := image.NewRGBA(image.Rect(0, 0, region.W, region.H))
+	interval := time.Second / time.Duration(fps)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	var hudEvents <-chan platform.HUDAction
+	if overlay != nil {
+		hudEvents = overlay.Events()
+	}
+
+	startTime := time.Now()
+	var activeElapsed time.Duration
+	lastTick := startTime
+	paused := false
+	canceled := false
+	frames := 0
+	lastHUD := time.Time{}
+
+	captureFrame := func(now time.Time) {
+		if err := a.be.CaptureInto(region, frameBuf, includeCursor); err != nil {
+			return
+		}
+		if format == "apng" {
+			apngRec.AddFrame(frameBuf, now)
+		} else {
+			gifRec.AddFrame(frameBuf, now)
+		}
+		frames++
+	}
+
+	// Capture initial frame immediately.
+	captureFrame(startTime)
+
+loop:
+	for {
+		select {
+		case <-recCtx.Done():
+			break loop
+		case act, ok := <-hudEvents:
+			if !ok {
+				hudEvents = nil
+				continue
+			}
+			switch act {
+			case platform.HUDStop:
+				break loop
+			case platform.HUDCancel:
+				canceled = true
+				break loop
+			case platform.HUDPause:
+				paused = !paused
+				lastTick = time.Now()
+				if overlay != nil {
+					_ = overlay.Update(platform.HUDState{
+						Mode:    modeLabel,
+						Elapsed: activeElapsed,
+						Frames:  frames,
+						FPS:     float64(fps),
+						Paused:  paused,
+					})
+				}
+			}
+		case now := <-ticker.C:
+			if paused {
+				lastTick = now
+				continue
+			}
+			activeElapsed += now.Sub(lastTick)
+			lastTick = now
+			captureFrame(now)
+
+			if overlay != nil && now.Sub(lastHUD) >= 150*time.Millisecond {
+				lastHUD = now
+				actualFPS := float64(frames) / maxFloat(activeElapsed.Seconds(), 0.1)
+				_ = overlay.Update(platform.HUDState{
+					Mode:    modeLabel,
+					Elapsed: activeElapsed,
+					Frames:  frames,
+					FPS:     actualFPS,
+					Paused:  paused,
+				})
+			}
+			if maxDur > 0 && activeElapsed >= maxDur {
+				break loop
+			}
+		}
+	}
+
+	if overlay != nil {
+		_ = overlay.Close()
+	}
+	if canceled || frames == 0 {
+		return "", nil
+	}
+
+	if format == "apng" {
+		if err := apngRec.Save(outPath); err != nil {
+			return "", err
+		}
+	} else {
+		if err := gifRec.Save(outPath); err != nil {
+			return "", err
+		}
+	}
+
+	if opts.CopyURI {
+		_ = a.copyFilePath(outPath)
+	}
+	info, _ := os.Stat(outPath)
+	sizeKB := int64(0)
+	if info != nil {
+		sizeKB = info.Size() / 1024
+	}
+	a.notify("flashsnap", fmt.Sprintf("Saved %s (%d frames, %d KB): %s", modeLabel, frames, sizeKB, filepath.Base(outPath)))
+	return outPath, nil
+}
+
+// CaptureLong executes long scrolling screenshot capture (auto XTest scroll or manual scroll).
+func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string, error) {
+	cfg := a.Config()
+	region := opts.Region
+	if region.Empty() {
+		res, err := a.be.SelectRegion(platform.SelectOptions{
+			InitialMode:      "long",
+			ShowWindowSnap:   true,
+			AllowAnnotations: false,
+		})
+		if err != nil {
+			return "", err
+		}
+		if res.Action == platform.ActionCancel || res.Region.Empty() {
+			return "", nil
+		}
+		region = res.Region
+	}
+	bounds, err := a.be.ScreenBounds()
+	if err == nil {
+		region = region.Clamp(bounds)
+	}
+	if region.Empty() {
+		return "", fmt.Errorf("empty capture region")
+	}
+
+	manual := !cfg.Long.AutoScroll
+	if opts.Manual != nil {
+		manual = *opts.Manual
+	}
+	ticks := cfg.Long.ScrollTicks
+	if opts.ScrollTicks > 0 {
+		ticks = opts.ScrollTicks
+	}
+	delayMs := cfg.Long.ScrollDelayMs
+	if opts.ScrollDelayMs > 0 {
+		delayMs = opts.ScrollDelayMs
+	}
+	maxFrames := cfg.Long.MaxFrames
+	if opts.MaxFrames > 0 {
+		maxFrames = opts.MaxFrames
+	}
+	maxHeight := cfg.Long.MaxHeight
+	if opts.MaxHeight > 0 {
+		maxHeight = opts.MaxHeight
+	}
+	format := cfg.ImageFormat
+	if opts.Format != "" {
+		format = opts.Format
+	}
+
+	outPath := opts.OutputPath
+	if outPath == "" {
+		outPath, err = cfg.ResolveOutputPath("long", format)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	recCtx, cancel := context.WithCancel(ctx)
+	a.setActive("long", cancel)
+	defer func() {
+		cancel()
+		a.clearActive()
+	}()
+
+	overlay, ovErr := a.be.OpenRecordingOverlay(region, platform.HUDState{
+		Mode:   "LONG",
+		Height: region.H,
+		Frames: 1,
+		Manual: manual,
+	})
+	if ovErr == nil && overlay != nil {
+		defer overlay.Close()
+	}
+
+	var hudEvents <-chan platform.HUDAction
+	if overlay != nil {
+		hudEvents = overlay.Events()
+	}
+
+	st := stitch.New(stitch.Options{
+		MaxHeight: maxHeight,
+	})
+
+	// Brief settle so selection overlay is completely gone before frame 0.
+	time.Sleep(60 * time.Millisecond)
+
+	frame0, err := a.be.CaptureRect(region, false)
+	if err != nil {
+		return "", err
+	}
+	if _, err := st.AddFrame(frame0); err != nil {
+		return "", err
+	}
+
+	startTime := time.Now()
+	canceled := false
+	centerX := region.X + region.W/2
+	centerY := region.Y + region.H/2
+	frameBuf := image.NewRGBA(image.Rect(0, 0, region.W, region.H))
+
+	updateHUD := func() {
+		if overlay != nil {
+			_ = overlay.Update(platform.HUDState{
+				Mode:    "LONG",
+				Elapsed: time.Since(startTime),
+				Frames:  st.FrameCount(),
+				Height:  st.CurrentHeight(),
+				Manual:  manual,
+			})
+		}
+	}
+	updateHUD()
+
+	for step := 1; step < maxFrames; step++ {
+		// Drain pending HUD events before scrolling.
+		select {
+		case <-recCtx.Done():
+			goto finish
+		case act, ok := <-hudEvents:
+			if !ok {
+				hudEvents = nil
+			} else {
+				switch act {
+				case platform.HUDStop:
+					goto finish
+				case platform.HUDCancel:
+					canceled = true
+					goto finish
+				case platform.HUDToggleManual:
+					manual = !manual
+					updateHUD()
+				}
+			}
+		default:
+		}
+
+		waitDur := time.Duration(cfg.Long.ManualPollMs) * time.Millisecond
+		if !manual {
+			if err := a.be.ScrollAt(centerX, centerY, ticks); err != nil {
+				// Gracefully drop into manual mode if synthetic scroll isn't available.
+				manual = true
+				updateHUD()
+			}
+			waitDur = time.Duration(delayMs) * time.Millisecond
+		}
+
+		timer := time.NewTimer(waitDur)
+		select {
+		case <-recCtx.Done():
+			timer.Stop()
+			goto finish
+		case act, ok := <-hudEvents:
+			timer.Stop()
+			if !ok {
+				hudEvents = nil
+			} else {
+				switch act {
+				case platform.HUDStop:
+					goto finish
+				case platform.HUDCancel:
+					canceled = true
+					goto finish
+				case platform.HUDToggleManual:
+					manual = !manual
+					updateHUD()
+					continue
+				}
+			}
+		case <-timer.C:
+		}
+
+		if err := a.be.CaptureInto(region, frameBuf, false); err != nil {
+			continue
+		}
+		res, err := st.AddFrame(frameBuf)
+		if err != nil {
+			continue
+		}
+		updateHUD()
+		if !manual && res.AtEnd {
+			break
+		}
+		if res.TotalHeight >= maxHeight {
+			break
+		}
+	}
+
+finish:
+	if overlay != nil {
+		_ = overlay.Close()
+	}
+	if canceled {
+		return "", nil
+	}
+
+	finalImg := st.Result()
+	if finalImg == nil {
+		return "", fmt.Errorf("no frames captured for long screenshot")
+	}
+	if err := encode.SaveImage(outPath, finalImg, format, cfg.JPEGQuality); err != nil {
+		return "", err
+	}
+	if opts.CopyImage {
+		_ = a.copyRGBA(finalImg)
+	}
+	a.notify("flashsnap", fmt.Sprintf("Saved long screenshot (%dx%d, %d frames): %s",
+		finalImg.Bounds().Dx(), finalImg.Bounds().Dy(), st.FrameCount(), filepath.Base(outPath)))
+	return outPath, nil
+}
+
+// CaptureVideo records a screen video via FFmpeg streaming pipe or built-in pure-Go MJPEG AVI fallback.
+func (a *App) CaptureVideo(ctx context.Context, opts VideoCaptureOptions) (string, error) {
+	cfg := a.Config()
+	region := opts.Region
+	if region.Empty() {
+		res, err := a.be.SelectRegion(platform.SelectOptions{
+			InitialMode:      "video",
+			ShowWindowSnap:   true,
+			AllowAnnotations: false,
+		})
+		if err != nil {
+			return "", err
+		}
+		if res.Action == platform.ActionCancel || res.Region.Empty() {
+			return "", nil
+		}
+		region = res.Region
+	}
+	bounds, err := a.be.ScreenBounds()
+	if err == nil {
+		region = region.Clamp(bounds)
+	}
+	if region.Empty() {
+		return "", fmt.Errorf("empty capture region")
+	}
+
+	fps := cfg.Video.FPS
+	if opts.FPS > 0 {
+		fps = opts.FPS
+	}
+	maxDur := time.Duration(cfg.Video.MaxDurationSec) * time.Second
+	if opts.MaxDuration > 0 {
+		maxDur = opts.MaxDuration
+	}
+	format := cfg.Video.Format
+	if opts.Format != "" {
+		format = strings.ToLower(opts.Format)
+	}
+	crf := cfg.Video.CRF
+	if opts.CRF > 0 {
+		crf = opts.CRF
+	}
+	preset := cfg.Video.Preset
+	if opts.Preset != "" {
+		preset = opts.Preset
+	}
+	audio := cfg.Video.Audio
+	if opts.Audio != nil {
+		audio = *opts.Audio
+	}
+	audioSrc := cfg.Video.AudioSource
+	if opts.AudioSource != "" {
+		audioSrc = opts.AudioSource
+	}
+	includeCursor := cfg.CursorInRecording
+	if opts.IncludeCursor != nil {
+		includeCursor = *opts.IncludeCursor
+	}
+
+	outPath := opts.OutputPath
+	if outPath == "" {
+		outPath, err = cfg.ResolveOutputPath("video", format)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	rec, err := encode.NewVideoRecorder(outPath, region.W, region.H, encode.VideoOptions{
+		FPS:         fps,
+		Format:      format,
+		CRF:         crf,
+		Preset:      preset,
+		Audio:       audio,
+		AudioSource: audioSrc,
+		JPEGQuality: cfg.Video.JPEGQuality,
+	})
+	if err != nil {
+		return "", err
+	}
+	actualPath := rec.OutputPath()
+
+	recCtx, cancel := context.WithCancel(ctx)
+	a.setActive("video", cancel)
+	defer func() {
+		cancel()
+		a.clearActive()
+	}()
+
+	overlay, ovErr := a.be.OpenRecordingOverlay(region, platform.HUDState{
+		Mode: "VIDEO",
+		FPS:  float64(fps),
+	})
+	if ovErr == nil && overlay != nil {
+		defer overlay.Close()
+	}
+
+	var hudEvents <-chan platform.HUDAction
+	if overlay != nil {
+		hudEvents = overlay.Events()
+	}
+
+	frameBuf := image.NewRGBA(image.Rect(0, 0, region.W, region.H))
+	interval := time.Second / time.Duration(fps)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	startTime := time.Now()
+	lastTick := startTime
+	var activeElapsed time.Duration
+	paused := false
+	canceled := false
+	lastHUD := time.Time{}
+
+loop:
+	for {
+		select {
+		case <-recCtx.Done():
+			break loop
+		case act, ok := <-hudEvents:
+			if !ok {
+				hudEvents = nil
+				continue
+			}
+			switch act {
+			case platform.HUDStop:
+				break loop
+			case platform.HUDCancel:
+				canceled = true
+				break loop
+			case platform.HUDPause:
+				paused = !paused
+				lastTick = time.Now()
+				if overlay != nil {
+					_ = overlay.Update(platform.HUDState{
+						Mode:    "VIDEO",
+						Elapsed: activeElapsed,
+						Frames:  rec.FrameCount(),
+						FPS:     float64(fps),
+						Paused:  paused,
+					})
+				}
+			}
+		case now := <-ticker.C:
+			if paused {
+				lastTick = now
+				continue
+			}
+			activeElapsed += now.Sub(lastTick)
+			lastTick = now
+			if err := a.be.CaptureInto(region, frameBuf, includeCursor); err == nil {
+				if werr := rec.WriteFrame(frameBuf); werr != nil {
+					log.Printf("[video] write frame error: %v", werr)
+					break loop
+				}
+			}
+			if overlay != nil && now.Sub(lastHUD) >= 150*time.Millisecond {
+				lastHUD = now
+				actualFPS := float64(rec.FrameCount()) / maxFloat(activeElapsed.Seconds(), 0.1)
+				_ = overlay.Update(platform.HUDState{
+					Mode:    "VIDEO",
+					Elapsed: activeElapsed,
+					Frames:  rec.FrameCount(),
+					FPS:     actualFPS,
+					Paused:  paused,
+				})
+			}
+			if maxDur > 0 && activeElapsed >= maxDur {
+				break loop
+			}
+		}
+	}
+
+	if overlay != nil {
+		_ = overlay.Close()
+	}
+	closeErr := rec.Close()
+	if canceled {
+		_ = os.Remove(actualPath)
+		return "", nil
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if opts.CopyURI {
+		_ = a.copyFilePath(actualPath)
+	}
+	a.notify("flashsnap", fmt.Sprintf("Saved video [%s] (%d frames): %s", rec.Backend(), rec.FrameCount(), filepath.Base(actualPath)))
+	return actualPath, nil
+}
+
+// RunDaemon starts the ultra-light background hotkey + IPC + clipboard daemon.
+func (a *App) RunDaemon(ctx context.Context) error {
+	// Keep idle daemon memory footprint tiny.
+	debug.SetGCPercent(50)
+	debug.SetMemoryLimit(64 << 20)
+
+	reloadCh := make(chan struct{}, 4)
+
+	srv, err := ipc.Listen(a.sockPath, func(req ipc.Request) ipc.Response {
+		switch req.Action {
+		case "ping":
+			return ipc.Response{OK: true, Message: "pong"}
+		case "status":
+			cfg := a.Config()
+			data := map[string]string{
+				"backend": a.be.Name(),
+				"state":   a.activeStatus(),
+				"config":  a.cfgPath,
+				"ffmpeg":  strconv.FormatBool(encode.HasFFmpeg()),
+			}
+			for k, v := range cfg.HotkeyMap() {
+				data["hotkey."+k] = v
+			}
+			return ipc.Response{OK: true, Message: "running", Data: data}
+		case "stop":
+			stopped := a.StopActive()
+			if stopped {
+				return ipc.Response{OK: true, Message: "stopped active recording"}
+			}
+			return ipc.Response{OK: true, Message: "no active recording"}
+		case "reload":
+			if err := a.ReloadConfig(); err != nil {
+				return ipc.Response{OK: false, Message: err.Error()}
+			}
+			select {
+			case reloadCh <- struct{}{}:
+			default:
+			}
+			return ipc.Response{OK: true, Message: "reloaded config and hotkeys"}
+		case "set-clipboard":
+			a.serveClipboardInDaemon(platform.ClipboardPayload{
+				PNG:     req.Data,
+				Text:    req.Payload["text"],
+				FileURI: req.Payload["uri"],
+			})
+			return ipc.Response{OK: true, Message: "clipboard updated"}
+		case "trigger":
+			mode := req.Payload["mode"]
+			go a.dispatchAction(ctx, mode)
+			return ipc.Response{OK: true, Message: "triggered " + mode}
+		default:
+			return ipc.Response{OK: false, Message: "unknown action: " + req.Action}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+
+	go func() {
+		if err := srv.Serve(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[ipc] server error: %v", err)
+		}
+	}()
+
+	log.Printf("[flashsnap] daemon started (backend=%s, socket=%s, config=%s)", a.be.Name(), a.sockPath, a.cfgPath)
+
+	for {
+		bindings := a.hotkeyBindings()
+		hkCtx, hkCancel := context.WithCancel(ctx)
+		events, err := a.be.ListenHotkeys(hkCtx, bindings)
+		if err != nil {
+			hkCancel()
+			log.Printf("[hotkey] listen failed: %v (IPC still active)", err)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-reloadCh:
+				continue
+			}
+		}
+
+		for _, b := range bindings {
+			log.Printf("[hotkey] bound %-10s -> %s", b.Name, b.Spec)
+		}
+
+		reloading := false
+		for !reloading {
+			select {
+			case <-ctx.Done():
+				hkCancel()
+				return nil
+			case <-reloadCh:
+				log.Printf("[hotkey] reloading bindings...")
+				hkCancel()
+				reloading = true
+			case ev, ok := <-events:
+				if !ok {
+					hkCancel()
+					reloading = true
+					break
+				}
+				log.Printf("[hotkey] triggered %s (%s)", ev.Name, ev.Spec)
+				if ev.Name == "stop" {
+					a.StopActive()
+					continue
+				}
+				go a.dispatchAction(ctx, ev.Name)
+			}
+		}
+	}
+}
+
+func (a *App) hotkeyBindings() []platform.HotkeyBinding {
+	cfg := a.Config()
+	m := cfg.HotkeyMap()
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]platform.HotkeyBinding, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, platform.HotkeyBinding{Name: k, Spec: m[k]})
+	}
+	return out
+}
+
+func (a *App) dispatchAction(ctx context.Context, action string) {
+	if action == "stop" {
+		a.StopActive()
+		return
+	}
+	if !a.busy.CompareAndSwap(false, true) {
+		log.Printf("[flashsnap] ignoring %q while another capture is active", action)
+		return
+	}
+	defer a.busy.Store(false)
+
+	var (
+		res string
+		err error
+	)
+	switch action {
+	case "region", "shot", "":
+		res, err = a.CaptureShot(ctx, ShotOptions{MonitorIndex: -1})
+	case "fullscreen", "full":
+		res, err = a.CaptureShot(ctx, ShotOptions{FullScreen: true, MonitorIndex: -1})
+	case "gif":
+		res, err = a.CaptureGIF(ctx, GIFCaptureOptions{CopyURI: true})
+	case "apng":
+		res, err = a.CaptureGIF(ctx, GIFCaptureOptions{Format: "apng", CopyURI: true})
+	case "long":
+		res, err = a.CaptureLong(ctx, LongCaptureOptions{CopyImage: true})
+	case "video":
+		res, err = a.CaptureVideo(ctx, VideoCaptureOptions{CopyURI: true})
+	case "pin":
+		res, err = a.CaptureShot(ctx, ShotOptions{MonitorIndex: -1, Pin: true})
+	default:
+		err = fmt.Errorf("unknown trigger action %q", action)
+	}
+	if err != nil {
+		log.Printf("[flashsnap] action %q failed: %v", action, err)
+		a.notify("flashsnap error", err.Error())
+		return
+	}
+	if res != "" {
+		log.Printf("[flashsnap] action %q -> %s", action, res)
+	}
+}
+
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
