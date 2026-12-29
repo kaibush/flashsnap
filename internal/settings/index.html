@@ -940,6 +940,16 @@
         </div>
 
         <div class="form-grid">
+          <div class="field span-2">
+            <label for="gif_save_mode">录制完成后的输出方式 <span class="field-hint">gif.save_mode</span></label>
+            <select id="gif_save_mode">
+              <option value="both">保存文件并复制动图（同时提供 image/gif 与文件引用，兼容浏览器与微信/飞书）</option>
+              <option value="clipboard">仅复制动图（不存保存目录，使用系统临时缓存兼容微信/飞书与浏览器）</option>
+              <option value="memory">纯内存复制 image/gif（零落盘，适合浏览器/文档粘贴）</option>
+              <option value="disk">仅保存到本地磁盘（不写入剪贴板）</option>
+            </select>
+          </div>
+
           <div class="field">
             <label for="gif_format">动图输出格式</label>
             <select id="gif_format">
@@ -1004,6 +1014,15 @@
         </div>
 
         <div class="form-grid">
+          <div class="field span-2">
+            <label for="long_save_mode">拼接完成后的输出方式 <span class="field-hint">long.save_mode</span></label>
+            <select id="long_save_mode">
+              <option value="both">保存文件并复制到剪贴板 (both)</option>
+              <option value="clipboard">仅复制到剪贴板（纯内存不落盘）(clipboard)</option>
+              <option value="disk">仅保存到本地磁盘 (disk)</option>
+            </select>
+          </div>
+
           <div class="field span-2">
             <div class="toggle-row">
               <div class="toggle-info">
@@ -1631,6 +1650,7 @@
         document.getElementById('notify').checked = Boolean(cfg.notify);
 
         const gif = cfg.gif || {};
+        setSelectValue('gif_save_mode', gif.save_mode || 'both');
         setSelectValue('gif_format', gif.format || 'gif');
         document.getElementById('gif_fps').value = gif.fps ?? 15;
         document.getElementById('gif_fps_val').textContent = document.getElementById('gif_fps').value;
@@ -1640,6 +1660,7 @@
         document.getElementById('gif_max_duration_sec').value = gif.max_duration_sec ?? 60;
 
         const lng = cfg.long || {};
+        setSelectValue('long_save_mode', lng.save_mode || 'both');
         document.getElementById('long_auto_scroll').checked = Boolean(lng.auto_scroll);
         document.getElementById('long_scroll_ticks').value = lng.scroll_ticks ?? 4;
         document.getElementById('long_scroll_delay_ms').value = lng.scroll_delay_ms ?? 320;
@@ -1689,6 +1710,7 @@
             stop: document.getElementById('hk_stop').value.trim()
           },
           gif: {
+            save_mode: document.getElementById('gif_save_mode').value,
             format: document.getElementById('gif_format').value,
             fps: Math.round(numVal('gif_fps', 15)),
             scale: numVal('gif_scale', 1.0),
@@ -1697,6 +1719,7 @@
             max_duration_sec: Math.round(numVal('gif_max_duration_sec', 60))
           },
           long: {
+            save_mode: document.getElementById('long_save_mode').value,
             auto_scroll: document.getElementById('long_auto_scroll').checked,
             scroll_ticks: Math.round(numVal('long_scroll_ticks', 4)),
             scroll_delay_ms: Math.round(numVal('long_scroll_delay_ms', 320)),

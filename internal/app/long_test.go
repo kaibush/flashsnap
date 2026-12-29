@@ -44,15 +44,17 @@ func (m *mockOverlay) PointerInHUD() bool                { return m.inHUD.Load()
 func (m *mockOverlay) Close() error                      { return nil }
 
 type mockLongBackend struct {
-	mu           sync.Mutex
-	page         *image.RGBA
-	viewW, viewH int
-	scrollY      int
-	maxScrollY   int
-	autoWorks    bool
-	scrollStep   int
-	scrollCalls  atomic.Int32
-	overlay      *mockOverlay
+	mu            sync.Mutex
+	page          *image.RGBA
+	viewW, viewH  int
+	scrollY       int
+	maxScrollY    int
+	autoWorks     bool
+	scrollStep    int
+	scrollCalls   atomic.Int32
+	overlay       *mockOverlay
+	lastClipboard platform.ClipboardPayload
+	clipCalls     atomic.Int32
 }
 
 func makeTexturedPage(w, h int) *image.RGBA {
@@ -121,7 +123,13 @@ func (b *mockLongBackend) ScrollAt(_, _ int, _ int) error {
 	return nil
 }
 
-func (b *mockLongBackend) SetClipboard(_ platform.ClipboardPayload) error { return nil }
+func (b *mockLongBackend) SetClipboard(p platform.ClipboardPayload) error {
+	b.mu.Lock()
+	b.lastClipboard = p
+	b.mu.Unlock()
+	b.clipCalls.Add(1)
+	return nil
+}
 func (b *mockLongBackend) ServeClipboard(_ context.Context, _ platform.ClipboardPayload) error {
 	return nil
 }
@@ -361,5 +369,122 @@ func TestCaptureLongSkipsAutoScrollWhilePointerInHUD(t *testing.T) {
 	ov.events <- platform.HUDStop
 	if err := <-doneCh; err != nil {
 		t.Fatalf("CaptureLong failed: %v", err)
+	}
+}
+
+func TestCaptureLongClipboardOnlyNoDisk(t *testing.T) {
+	const (
+		w      = 240
+		viewH  = 180
+		totalH = 360
+	)
+	ov := newMockOverlay()
+	be := &mockLongBackend{
+		page:       makeTexturedPage(w, totalH),
+		viewW:      w,
+		viewH:      viewH,
+		maxScrollY: totalH - viewH,
+		autoWorks:  true,
+		scrollStep: 180,
+		overlay:    ov,
+	}
+	a := newMockApp(t, be)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	res, err := a.CaptureLong(ctx, LongCaptureOptions{
+		Region:        platform.Rect{X: 0, Y: 0, W: w, H: viewH},
+		ScrollDelayMs: 50,
+		SaveMode:      "clipboard",
+	})
+	if err != nil {
+		t.Fatalf("CaptureLong clipboard mode failed: %v", err)
+	}
+	if res != "clipboard" {
+		t.Fatalf("expected result 'clipboard', got %q", res)
+	}
+	entries, _ := os.ReadDir(a.Config().OutputDir)
+	if len(entries) != 0 {
+		t.Fatalf("expected 0 files in OutputDir, got %d", len(entries))
+	}
+	be.mu.Lock()
+	clip := be.lastClipboard
+	be.mu.Unlock()
+	if len(clip.PNG) < 8 || string(clip.PNG[:4]) != "\x89PNG" {
+		t.Fatalf("expected valid PNG bytes in clipboard, got %d bytes", len(clip.PNG))
+	}
+}
+
+func TestCaptureGIFClipboardModes(t *testing.T) {
+	const (
+		w     = 160
+		viewH = 120
+	)
+	for _, mode := range []string{"memory", "clipboard", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			ov := newMockOverlay()
+			be := &mockLongBackend{
+				page:    makeTexturedPage(w, viewH*2),
+				viewW:   w,
+				viewH:   viewH,
+				overlay: ov,
+			}
+			a := newMockApp(t, be)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			res, err := a.CaptureGIF(ctx, GIFCaptureOptions{
+				Region:      platform.Rect{X: 0, Y: 0, W: w, H: viewH},
+				FPS:         10,
+				MaxDuration: 250 * time.Millisecond,
+				SaveMode:    mode,
+			})
+			if err != nil {
+				t.Fatalf("CaptureGIF(%s) failed: %v", mode, err)
+			}
+
+			be.mu.Lock()
+			clip := be.lastClipboard
+			be.mu.Unlock()
+
+			if len(clip.GIF) < 6 || string(clip.GIF[:6]) != "GIF89a" {
+				t.Fatalf("mode %s: expected GIF89a bytes in clipboard, got %d bytes", mode, len(clip.GIF))
+			}
+
+			entries, _ := os.ReadDir(a.Config().OutputDir)
+			switch mode {
+			case "memory":
+				if res != "clipboard" {
+					t.Fatalf("memory mode result = %q, want clipboard", res)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("memory mode wrote %d files to OutputDir", len(entries))
+				}
+				if clip.FileURI != "" {
+					t.Fatalf("memory mode should not set FileURI, got %q", clip.FileURI)
+				}
+			case "clipboard":
+				if res != "clipboard" {
+					t.Fatalf("clipboard mode result = %q, want clipboard", res)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("clipboard mode should keep OutputDir clean, got %d files", len(entries))
+				}
+				if clip.FileURI == "" {
+					t.Fatalf("clipboard mode expected temp cache FileURI alongside image/gif")
+				}
+			case "both":
+				if res == "" || res == "clipboard" {
+					t.Fatalf("both mode expected saved path, got %q", res)
+				}
+				if len(entries) != 1 {
+					t.Fatalf("both mode expected 1 file in OutputDir, got %d", len(entries))
+				}
+				if clip.FileURI == "" {
+					t.Fatalf("both mode expected FileURI alongside image/gif")
+				}
+			}
+		})
 	}
 }

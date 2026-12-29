@@ -45,17 +45,19 @@ type GIFConfig struct {
 	Scale          float64 `json:"scale"`
 	MaxColors      int     `json:"max_colors"`
 	Dither         bool    `json:"dither"`
-	Format         string  `json:"format"` // "gif" or "apng"
+	Format         string  `json:"format"`    // "gif" or "apng"
+	SaveMode       string  `json:"save_mode"` // "both", "clipboard", "memory", "disk"
 }
 
 // LongConfig configures long scrolling screenshot capture and stitching.
 type LongConfig struct {
-	AutoScroll    bool `json:"auto_scroll"`
-	ScrollTicks   int  `json:"scroll_ticks"`
-	ScrollDelayMs int  `json:"scroll_delay_ms"`
-	MaxFrames     int  `json:"max_frames"`
-	MaxHeight     int  `json:"max_height"`
-	ManualPollMs  int  `json:"manual_poll_ms"`
+	AutoScroll    bool   `json:"auto_scroll"`
+	ScrollTicks   int    `json:"scroll_ticks"`
+	ScrollDelayMs int    `json:"scroll_delay_ms"`
+	MaxFrames     int    `json:"max_frames"`
+	MaxHeight     int    `json:"max_height"`
+	ManualPollMs  int    `json:"manual_poll_ms"`
+	SaveMode      string `json:"save_mode"` // "both", "clipboard", "disk"
 }
 
 // VideoConfig configures screen video recording.
@@ -102,6 +104,7 @@ func Default() *Config {
 			MaxColors:      256,
 			Dither:         true,
 			Format:         "gif",
+			SaveMode:       "both",
 		},
 		Long: LongConfig{
 			AutoScroll:    true,
@@ -110,6 +113,7 @@ func Default() *Config {
 			MaxFrames:     120,
 			MaxHeight:     30000,
 			ManualPollMs:  100,
+			SaveMode:      "both",
 		},
 		Video: VideoConfig{
 			FPS:            30,
@@ -224,6 +228,12 @@ func (c *Config) normalize() {
 	if c.GIF.Format != "gif" && c.GIF.Format != "apng" {
 		c.GIF.Format = "gif"
 	}
+	c.GIF.SaveMode = strings.ToLower(strings.TrimSpace(c.GIF.SaveMode))
+	switch c.GIF.SaveMode {
+	case "both", "clipboard", "memory", "disk":
+	default:
+		c.GIF.SaveMode = "both"
+	}
 	if c.Long.ScrollTicks <= 0 {
 		c.Long.ScrollTicks = 4
 	}
@@ -238,6 +248,12 @@ func (c *Config) normalize() {
 	}
 	if c.Long.ManualPollMs < 40 {
 		c.Long.ManualPollMs = 100
+	}
+	c.Long.SaveMode = strings.ToLower(strings.TrimSpace(c.Long.SaveMode))
+	switch c.Long.SaveMode {
+	case "both", "clipboard", "disk":
+	default:
+		c.Long.SaveMode = "both"
 	}
 	if c.Video.FPS <= 0 || c.Video.FPS > 60 {
 		c.Video.FPS = 30

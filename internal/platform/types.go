@@ -186,6 +186,7 @@ type RecordingOverlay interface {
 // ClipboardPayload describes data to place on the system clipboard.
 type ClipboardPayload struct {
 	PNG     []byte // PNG-encoded image bytes
+	GIF     []byte // GIF89a animated image bytes (advertised as image/gif)
 	BMP     []byte // Optional BMP-encoded image bytes (for Windows / legacy X11 apps)
 	Text    string // Plain text (e.g. hex color or path)
 	FileURI string // e.g. "file:///home/user/Pictures/flashsnap/out.gif"

@@ -116,12 +116,15 @@ flashsnap shot --region 100,100,800,600 -o out.png
 flashsnap shot --monitor 0 --delay 2 --save
 
 # 动图录制（GIF / 无损 APNG）
-flashsnap gif                          # 框选区域录制 GIF（点击悬浮 HUD Stop 或 Ctrl+Alt+S 结束）
+flashsnap gif                          # 框选区域录制 GIF（同时复制 image/gif 动图流与文件引用）
+flashsnap gif --copy-only              # 仅复制动图到剪贴板（不存保存目录，兼容浏览器与微信/飞书）
+flashsnap gif --save-mode memory       # 纯内存复制 image/gif（完全不落盘）
 flashsnap gif --fps 15 --scale 0.8 --duration 10 -o demo.gif
 flashsnap gif --format apng -o lossless.apng
 
 # 长图滚动截图
-flashsnap long                         # 框选区域自动滚动拼接（可在悬浮 HUD 一键切手动）
+flashsnap long                         # 框选区域自动滚动拼接（保存并复制 PNG 到剪贴板）
+flashsnap long --copy-only             # 仅复制长图到剪贴板（纯内存不落盘）
 flashsnap long --manual                # 手动滚动拼接模式
 flashsnap long --ticks 5 --delay-ms 250 -o page.png
 

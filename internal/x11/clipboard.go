@@ -96,6 +96,10 @@ func ServeClipboard(ctx context.Context, payload platform.ClipboardPayload) erro
 	if err != nil {
 		return err
 	}
+	imageGIFAtom, err := c.Atom("image/gif")
+	if err != nil {
+		return err
+	}
 	imageBMPAtom, err := c.Atom("image/bmp")
 	if err != nil {
 		return err
@@ -122,6 +126,9 @@ func ServeClipboard(ctx context.Context, payload platform.ClipboardPayload) erro
 
 	if len(payload.PNG) > 0 {
 		addTarget(imagePNGAtom, imagePNGAtom, payload.PNG)
+	}
+	if len(payload.GIF) > 0 {
+		addTarget(imageGIFAtom, imageGIFAtom, payload.GIF)
 	}
 	if len(payload.BMP) > 0 {
 		addTarget(imageBMPAtom, imageBMPAtom, payload.BMP)

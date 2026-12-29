@@ -301,7 +301,9 @@ func cmdGIF(args []string) error {
 	format := fs.String("format", "", "animated format: gif or apng")
 	cursor := fs.Bool("cursor", false, "include mouse cursor")
 	noCursor := fs.Bool("no-cursor", false, "exclude mouse cursor")
-	noCopy := fs.Bool("no-copy", false, "do not copy output path/URI to clipboard")
+	noCopy := fs.Bool("no-copy", false, "do not copy GIF/APNG to clipboard")
+	copyOnly := fs.Bool("copy-only", false, "copy to clipboard without saving into output_dir")
+	saveMode := fs.String("save-mode", "", "output mode: both, clipboard, memory, or disk")
 	out := fs.String("o", "", "output file path")
 	outLong := fs.String("output", "", "output file path")
 	if err := fs.Parse(args); err != nil {
@@ -340,6 +342,11 @@ func cmdGIF(args []string) error {
 	}
 	defer a.Close()
 
+	modeVal := *saveMode
+	if *copyOnly && modeVal == "" {
+		modeVal = "clipboard"
+	}
+
 	res, err := a.CaptureGIF(ctx, app.GIFCaptureOptions{
 		Region:        reg,
 		FPS:           *fps,
@@ -350,7 +357,9 @@ func cmdGIF(args []string) error {
 		Format:        *format,
 		IncludeCursor: curPtr,
 		OutputPath:    outPath,
+		SaveMode:      modeVal,
 		CopyURI:       !*noCopy,
+		NoCopy:        *noCopy,
 	})
 	if err != nil {
 		return err
@@ -372,6 +381,8 @@ func cmdLong(args []string) error {
 	maxFrames := fs.Int("max-frames", 0, "maximum scroll steps")
 	maxHeight := fs.Int("max-height", 0, "maximum stitched pixel height")
 	noCopy := fs.Bool("no-copy", false, "do not copy stitched image to clipboard")
+	copyOnly := fs.Bool("copy-only", false, "copy stitched long image to clipboard in memory without saving")
+	saveMode := fs.String("save-mode", "", "output mode: both, clipboard, or disk")
 	format := fs.String("format", "", "output format (png or jpg)")
 	out := fs.String("o", "", "output file path")
 	outLong := fs.String("output", "", "output file path")
@@ -406,6 +417,11 @@ func cmdLong(args []string) error {
 	}
 	defer a.Close()
 
+	modeVal := *saveMode
+	if *copyOnly && modeVal == "" {
+		modeVal = "clipboard"
+	}
+
 	res, err := a.CaptureLong(ctx, app.LongCaptureOptions{
 		Region:        reg,
 		Manual:        manualPtr,
@@ -414,7 +430,9 @@ func cmdLong(args []string) error {
 		MaxFrames:     *maxFrames,
 		MaxHeight:     *maxHeight,
 		OutputPath:    outPath,
+		SaveMode:      modeVal,
 		CopyImage:     !*noCopy,
+		NoCopy:        *noCopy,
 		Format:        *format,
 	})
 	if err != nil {
@@ -439,7 +457,9 @@ func cmdVideo(args []string) error {
 	audioSrc := fs.String("audio-source", "", "PulseAudio input source (default: default)")
 	cursor := fs.Bool("cursor", false, "include mouse cursor")
 	noCursor := fs.Bool("no-cursor", false, "exclude mouse cursor")
-	noCopy := fs.Bool("no-copy", false, "do not copy output path/URI to clipboard")
+	noCopy := fs.Bool("no-copy", false, "do not copy GIF/APNG to clipboard")
+	copyOnly := fs.Bool("copy-only", false, "copy to clipboard without saving into output_dir")
+	saveMode := fs.String("save-mode", "", "output mode: both, clipboard, memory, or disk")
 	out := fs.String("o", "", "output file path")
 	outLong := fs.String("output", "", "output file path")
 	if err := fs.Parse(args); err != nil {
@@ -693,8 +713,9 @@ func cmdInstallAutostart() error {
 // It exits automatically the instant another application claims CLIPBOARD.
 func cmdClipServe(args []string) error {
 	fs := flag.NewFlagSet("__clip-serve", flag.ContinueOnError)
-	mode := fs.String("mode", "png", "png|uri|text")
+	mode := fs.String("mode", "png", "png|gif|uri|text")
 	file := fs.String("file", "", "temp payload file")
+	uri := fs.String("uri", "", "optional file:// URI advertised alongside image payload")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -705,8 +726,12 @@ func cmdClipServe(args []string) error {
 	}
 	var payload platform.ClipboardPayload
 	switch *mode {
+	case "gif":
+		payload.GIF = data
+		payload.FileURI = *uri
 	case "png":
 		payload.PNG = data
+		payload.FileURI = *uri
 	case "uri":
 		payload.FileURI = string(data)
 		payload.Text = strings.TrimPrefix(string(data), "file://")

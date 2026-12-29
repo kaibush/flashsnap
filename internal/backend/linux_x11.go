@@ -85,6 +85,9 @@ func (b *linuxX11Backend) SetClipboard(payload platform.ClipboardPayload) error 
 	var mode string
 	var data []byte
 	switch {
+	case len(payload.GIF) > 0:
+		mode = "gif"
+		data = payload.GIF
 	case len(payload.PNG) > 0:
 		mode = "png"
 		data = payload.PNG
@@ -102,7 +105,11 @@ func (b *linuxX11Backend) SetClipboard(payload platform.ClipboardPayload) error 
 	}
 	tmp.Close()
 
-	cmd := exec.Command(exe, "__clip-serve", "--mode", mode, "--file", tmpPath)
+	args := []string{"__clip-serve", "--mode", mode, "--file", tmpPath}
+	if payload.FileURI != "" && mode != "uri" {
+		args = append(args, "--uri", payload.FileURI)
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

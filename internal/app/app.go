@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -54,7 +55,9 @@ type GIFCaptureOptions struct {
 	Format        string // "gif" or "apng"
 	IncludeCursor *bool
 	OutputPath    string
+	SaveMode      string // "", "both", "clipboard", "memory", "disk"
 	CopyURI       bool
+	NoCopy        bool
 }
 
 // LongCaptureOptions controls long scrolling screenshot capture.
@@ -66,7 +69,9 @@ type LongCaptureOptions struct {
 	MaxFrames     int
 	MaxHeight     int
 	OutputPath    string
+	SaveMode      string // "", "both", "clipboard", "disk"
 	CopyImage     bool
+	NoCopy        bool
 	Format        string
 }
 
@@ -397,10 +402,16 @@ func (a *App) SetClipboard(payload platform.ClipboardPayload) error {
 		return nil
 	}
 	if ipc.IsRunning(a.sockPath) {
+		mime := "image/png"
+		data := payload.PNG
+		if len(payload.GIF) > 0 {
+			mime = "image/gif"
+			data = payload.GIF
+		}
 		req := ipc.Request{
 			Action:  "set-clipboard",
-			Payload: map[string]string{"text": payload.Text, "uri": payload.FileURI},
-			Data:    payload.PNG,
+			Payload: map[string]string{"text": payload.Text, "uri": payload.FileURI, "mime": mime},
+			Data:    data,
 		}
 		if resp, err := ipc.Send(a.sockPath, req, 3*time.Second); err == nil && resp.OK {
 			return nil
@@ -753,10 +764,23 @@ func (a *App) CaptureGIF(ctx context.Context, opts GIFCaptureOptions) (string, e
 		includeCursor = *opts.IncludeCursor
 	}
 
+	saveMode := strings.ToLower(strings.TrimSpace(opts.SaveMode))
+	if saveMode == "" {
+		saveMode = cfg.GIF.SaveMode
+	}
+	if opts.OutputPath != "" && (saveMode == "clipboard" || saveMode == "memory") {
+		saveMode = "both"
+	}
+	if opts.NoCopy {
+		saveMode = "disk"
+	}
+	if saveMode == "" {
+		saveMode = "both"
+	}
+
 	outPath := opts.OutputPath
-	if outPath == "" {
-		ext := format
-		outPath, err = cfg.ResolveOutputPath(format, ext)
+	if (saveMode == "both" || saveMode == "disk") && outPath == "" {
+		outPath, err = cfg.ResolveOutputPath(format, format)
 		if err != nil {
 			return "", err
 		}
@@ -887,26 +911,68 @@ loop:
 		return "", nil
 	}
 
+	var encoded bytes.Buffer
 	if format == "apng" {
-		if err := apngRec.Save(outPath); err != nil {
+		if err := apngRec.Encode(&encoded); err != nil {
 			return "", err
 		}
 	} else {
-		if err := gifRec.Save(outPath); err != nil {
+		if err := gifRec.Encode(&encoded); err != nil {
 			return "", err
 		}
 	}
+	rawBytes := encoded.Bytes()
+	sizeKB := int64(len(rawBytes)) / 1024
 
-	if opts.CopyURI {
-		_ = a.copyFilePath(outPath)
+	// Write to user output directory when saving to disk.
+	var savedPath string
+	if saveMode == "both" || saveMode == "disk" {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(outPath, rawBytes, 0o644); err != nil {
+			return "", err
+		}
+		savedPath = outPath
 	}
-	info, _ := os.Stat(outPath)
-	sizeKB := int64(0)
-	if info != nil {
-		sizeKB = info.Size() / 1024
+
+	// Copy to clipboard: advertise raw image/gif (or image/png for APNG) bytes AND
+	// file:// URI when available so BOTH browsers/editors AND chat apps (WeChat/QQ/Feishu) paste animated media!
+	if saveMode != "disk" && !opts.NoCopy {
+		var fileURI string
+		if savedPath != "" {
+			if abs, aerr := filepath.Abs(savedPath); aerr == nil {
+				fileURI = "file://" + abs
+			}
+		} else if saveMode == "clipboard" {
+			// Ephemeral single-file cache in temp dir: keeps user's OutputDir clean
+			// while still enabling file:// pasting in Linux chat apps.
+			cacheDir := filepath.Join(os.TempDir(), fmt.Sprintf("flashsnap-clip-%d", os.Getuid()))
+			if mkErr := os.MkdirAll(cacheDir, 0o700); mkErr == nil {
+				cachePath := filepath.Join(cacheDir, "latest."+format)
+				if wErr := os.WriteFile(cachePath, rawBytes, 0o600); wErr == nil {
+					fileURI = "file://" + cachePath
+				}
+			}
+		}
+
+		payload := platform.ClipboardPayload{FileURI: fileURI}
+		if format == "apng" {
+			payload.PNG = rawBytes
+		} else {
+			payload.GIF = rawBytes
+		}
+		if err := a.SetClipboard(payload); err != nil {
+			log.Printf("[gif] copy to clipboard failed: %v", err)
+		}
 	}
-	a.notify("flashsnap", fmt.Sprintf("Saved %s (%d frames, %d KB): %s", modeLabel, frames, sizeKB, filepath.Base(outPath)))
-	return outPath, nil
+
+	if savedPath != "" {
+		a.notify("flashsnap", fmt.Sprintf("Saved %s (%d frames, %d KB): %s", modeLabel, frames, sizeKB, filepath.Base(savedPath)))
+		return savedPath, nil
+	}
+	a.notify("flashsnap", fmt.Sprintf("Copied %s to clipboard (%d frames, %d KB)", modeLabel, frames, sizeKB))
+	return "clipboard", nil
 }
 
 // CaptureLong executes long scrolling screenshot capture (auto XTest scroll or manual scroll).
@@ -960,8 +1026,22 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 		format = opts.Format
 	}
 
+	saveMode := strings.ToLower(strings.TrimSpace(opts.SaveMode))
+	if saveMode == "" {
+		saveMode = cfg.Long.SaveMode
+	}
+	if opts.OutputPath != "" && saveMode == "clipboard" {
+		saveMode = "both"
+	}
+	if opts.NoCopy {
+		saveMode = "disk"
+	}
+	if saveMode == "" {
+		saveMode = "both"
+	}
+
 	outPath := opts.OutputPath
-	if outPath == "" {
+	if (saveMode == "both" || saveMode == "disk") && outPath == "" {
 		outPath, err = cfg.ResolveOutputPath("long", format)
 		if err != nil {
 			return "", err
@@ -1177,15 +1257,31 @@ finish:
 	if finalImg == nil {
 		return "", fmt.Errorf("no frames captured for long screenshot")
 	}
-	if err := encode.SaveImage(outPath, finalImg, format, cfg.JPEGQuality); err != nil {
-		return "", err
+	w, h := finalImg.Bounds().Dx(), finalImg.Bounds().Dy()
+	var savedPath string
+	if saveMode == "both" || saveMode == "disk" {
+		if err := encode.SaveImage(outPath, finalImg, format, cfg.JPEGQuality); err != nil {
+			return "", err
+		}
+		savedPath = outPath
 	}
-	if opts.CopyImage {
-		_ = a.copyRGBA(finalImg)
+	doCopy := (saveMode == "both" || saveMode == "clipboard") && !opts.NoCopy
+	if opts.CopyImage && saveMode != "disk" && !opts.NoCopy {
+		doCopy = true
 	}
-	a.notify("flashsnap", fmt.Sprintf("Saved long screenshot (%dx%d, %d frames): %s",
-		finalImg.Bounds().Dx(), finalImg.Bounds().Dy(), st.FrameCount(), filepath.Base(outPath)))
-	return outPath, nil
+	if doCopy {
+		if err := a.copyRGBA(finalImg); err != nil {
+			log.Printf("[long] copy to clipboard failed: %v", err)
+		}
+	}
+	if savedPath != "" {
+		a.notify("flashsnap", fmt.Sprintf("Saved long screenshot (%dx%d, %d frames): %s",
+			w, h, st.FrameCount(), filepath.Base(savedPath)))
+		return savedPath, nil
+	}
+	a.notify("flashsnap", fmt.Sprintf("Copied long screenshot (%dx%d, %d frames) to clipboard",
+		w, h, st.FrameCount()))
+	return "clipboard", nil
 }
 
 // CaptureVideo records a screen video via FFmpeg streaming pipe or built-in pure-Go MJPEG AVI fallback.
@@ -1487,11 +1583,16 @@ func (a *App) RunDaemon(ctx context.Context) error {
 			}
 			return ipc.Response{OK: true, Message: url, Data: map[string]string{"url": url}}
 		case "set-clipboard":
-			a.serveClipboardInDaemon(platform.ClipboardPayload{
-				PNG:     req.Data,
+			payload := platform.ClipboardPayload{
 				Text:    req.Payload["text"],
 				FileURI: req.Payload["uri"],
-			})
+			}
+			if req.Payload["mime"] == "image/gif" {
+				payload.GIF = req.Data
+			} else {
+				payload.PNG = req.Data
+			}
+			a.serveClipboardInDaemon(payload)
 			return ipc.Response{OK: true, Message: "clipboard updated"}
 		case "trigger":
 			mode := req.Payload["mode"]
