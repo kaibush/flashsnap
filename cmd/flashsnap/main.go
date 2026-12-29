@@ -734,7 +734,7 @@ DEFAULT GLOBAL HOTKEYS (customizable via 'flashsnap config set-hotkey'):
 
 OVERLAY SHORTCUTS:
   Drag / Click window -> Select region   |  Enter / Double-click -> Confirm (Copy / Start)
-  1/2/3/4 -> Rect / Arrow / Pen / Mosaic |  Ctrl+Z -> Undo
+  1/2/3/4 -> Rect / Arrow / Pen / Mosaic |  Ctrl+Z -> Undo  |  Ctrl+Y / Ctrl+Shift+Z -> Redo
   S -> Save  |  Ctrl+S -> Copy+Save      |  G -> GIF  |  L -> Long  |  V -> Video  |  P -> Pin
   C (idle) -> Copy pixel #RRGGBB color   |  Arrows (Shift=10px) -> Fine nudge  |  Esc -> Cancel
 `, version)

@@ -161,6 +161,7 @@ type tbBtnKind int
 const (
 	btnTool tbBtnKind = iota
 	btnUndo
+	btnRedo
 	btnAction
 )
 
@@ -217,6 +218,7 @@ type overlaySession struct {
 
 	activeTool  annotKind
 	annotations []annotation
+	redoStack   []annotation
 	liveAnnot   *annotation
 
 	tbRect    platform.Rect
@@ -698,6 +700,7 @@ func (s *overlaySession) onButtonPress(btn xproto.Button, x, y int) bool {
 			s.subDrag = subDragNone
 			s.sel = platform.Rect{}
 			s.annotations = nil
+			s.redoStack = nil
 			s.liveAnnot = nil
 			s.activeTool = toolNone
 			s.hoverBtn = -1
@@ -738,11 +741,9 @@ func (s *overlaySession) onButtonPress(btn xproto.Button, x, y int) bool {
 				s.updateSelectedCursor()
 				return true
 			case btnUndo:
-				if len(s.annotations) > 0 {
-					s.annotations = s.annotations[:len(s.annotations)-1]
-					s.layoutToolbar()
-				}
-				return true
+				return s.undoAnnotation()
+			case btnRedo:
+				return s.redoAnnotation()
 			case btnAction:
 				s.finishAction(b.action)
 				return false
@@ -801,6 +802,7 @@ func (s *overlaySession) onButtonPress(btn xproto.Button, x, y int) bool {
 
 		// 4. Clicking outside selection starts a fresh drag selection.
 		s.annotations = nil
+		s.redoStack = nil
 		s.liveAnnot = nil
 		s.activeTool = toolNone
 		s.dragStartX = s.mx
@@ -870,8 +872,7 @@ func (s *overlaySession) onButtonRelease(btn xproto.Button, x, y int) bool {
 				keep = absInt(a.x1-a.x0) >= 3 || absInt(a.y1-a.y0) >= 3
 			}
 			if keep {
-				s.annotations = append(s.annotations, a)
-				s.layoutToolbar()
+				s.pushAnnotation(a)
 			}
 		}
 		if s.subDrag != subDragNone {
@@ -983,11 +984,24 @@ func (s *overlaySession) onKeyPress(code xproto.Keycode, modState uint16) bool {
 	case '4':
 		return s.toggleTool(toolMosaic)
 
-	case 'z', 'Z', xkBackSpace:
-		if s.state == stateSelected && len(s.annotations) > 0 {
-			s.annotations = s.annotations[:len(s.annotations)-1]
-			s.layoutToolbar()
-			return true
+	case 'z', 'Z':
+		if s.state == stateSelected {
+			if shift {
+				return s.redoAnnotation()
+			}
+			return s.undoAnnotation()
+		}
+		return false
+
+	case xkBackSpace:
+		if s.state == stateSelected {
+			return s.undoAnnotation()
+		}
+		return false
+
+	case 'y', 'Y':
+		if s.state == stateSelected {
+			return s.redoAnnotation()
 		}
 		return false
 
@@ -1027,6 +1041,34 @@ func (s *overlaySession) toggleTool(t annotKind) bool {
 	}
 	s.layoutToolbar()
 	s.updateSelectedCursor()
+	return true
+}
+
+func (s *overlaySession) pushAnnotation(a annotation) {
+	s.annotations = append(s.annotations, a)
+	s.redoStack = nil
+	s.layoutToolbar()
+}
+
+func (s *overlaySession) undoAnnotation() bool {
+	if len(s.annotations) == 0 {
+		return false
+	}
+	last := s.annotations[len(s.annotations)-1]
+	s.annotations = s.annotations[:len(s.annotations)-1]
+	s.redoStack = append(s.redoStack, last)
+	s.layoutToolbar()
+	return true
+}
+
+func (s *overlaySession) redoAnnotation() bool {
+	if len(s.redoStack) == 0 {
+		return false
+	}
+	last := s.redoStack[len(s.redoStack)-1]
+	s.redoStack = s.redoStack[:len(s.redoStack)-1]
+	s.annotations = append(s.annotations, last)
+	s.layoutToolbar()
 	return true
 }
 
@@ -1150,6 +1192,7 @@ func (s *overlaySession) layoutToolbar() {
 			btnSpec{label: "Pen", kind: btnTool, tool: toolPen, r: 56, g: 189, b: 248, active: s.activeTool == toolPen},
 			btnSpec{label: "Mosaic", kind: btnTool, tool: toolMosaic, r: 56, g: 189, b: 248, active: s.activeTool == toolMosaic},
 			btnSpec{label: "Undo", kind: btnUndo, r: 148, g: 163, b: 184, disabled: len(s.annotations) == 0},
+			btnSpec{label: "Redo", kind: btnRedo, r: 148, g: 163, b: 184, disabled: len(s.redoStack) == 0},
 		)
 		dividerAfter = len(specs) - 1
 	}
