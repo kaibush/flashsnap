@@ -106,10 +106,10 @@ func Default() *Config {
 		Long: LongConfig{
 			AutoScroll:    true,
 			ScrollTicks:   4,
-			ScrollDelayMs: 220,
+			ScrollDelayMs: 320,
 			MaxFrames:     120,
 			MaxHeight:     30000,
-			ManualPollMs:  140,
+			ManualPollMs:  100,
 		},
 		Video: VideoConfig{
 			FPS:            30,
@@ -228,7 +228,7 @@ func (c *Config) normalize() {
 		c.Long.ScrollTicks = 4
 	}
 	if c.Long.ScrollDelayMs < 50 {
-		c.Long.ScrollDelayMs = 220
+		c.Long.ScrollDelayMs = 320
 	}
 	if c.Long.MaxFrames <= 0 {
 		c.Long.MaxFrames = 120
@@ -237,7 +237,7 @@ func (c *Config) normalize() {
 		c.Long.MaxHeight = 30000
 	}
 	if c.Long.ManualPollMs < 40 {
-		c.Long.ManualPollMs = 140
+		c.Long.ManualPollMs = 100
 	}
 	if c.Video.FPS <= 0 || c.Video.FPS > 60 {
 		c.Video.FPS = 30

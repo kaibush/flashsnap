@@ -24,8 +24,22 @@ func (c *Conn) ScrollAt(x, y int, delta int) error {
 		return nil
 	}
 
-	xproto.WarpPointer(c.X, xproto.WindowNone, c.Root, 0, 0, 0, 0, int16(x), int16(y))
+	// Use XTest MotionNotify first so XInput2 / libinput / Chromium / GTK apps
+	// reliably register pointer entry before wheel events arrive; fall back to
+	// WarpPointer if MotionNotify fails.
+	if err := xtest.FakeInputChecked(
+		c.X,
+		xproto.MotionNotify,
+		0,
+		xproto.TimeCurrentTime,
+		c.Root,
+		int16(x), int16(y),
+		0,
+	).Check(); err != nil {
+		xproto.WarpPointer(c.X, xproto.WindowNone, c.Root, 0, 0, 0, 0, int16(x), int16(y))
+	}
 	c.X.Sync()
+	time.Sleep(25 * time.Millisecond)
 
 	button := byte(5) // scroll down
 	ticks := delta
@@ -58,7 +72,7 @@ func (c *Conn) ScrollAt(x, y int, delta int) error {
 			return fmt.Errorf("xtest scroll release (button %d): %w", button, err)
 		}
 		if i+1 < ticks {
-			time.Sleep(12 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 

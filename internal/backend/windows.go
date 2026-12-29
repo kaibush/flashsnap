@@ -202,6 +202,7 @@ type noopOverlay struct{ ch chan platform.HUDAction }
 
 func (n *noopOverlay) Update(platform.HUDState) error    { return nil }
 func (n *noopOverlay) Events() <-chan platform.HUDAction { return n.ch }
+func (n *noopOverlay) PointerInHUD() bool                { return false }
 func (n *noopOverlay) Close() error                      { return nil }
 
 func (b *windowsBackend) OpenRecordingOverlay(_ platform.Rect, _ platform.HUDState) (platform.RecordingOverlay, error) {

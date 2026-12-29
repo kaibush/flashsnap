@@ -179,6 +179,7 @@ type HUDState struct {
 type RecordingOverlay interface {
 	Update(state HUDState) error
 	Events() <-chan HUDAction
+	PointerInHUD() bool
 	Close() error
 }
 

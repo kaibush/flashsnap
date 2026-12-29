@@ -15,7 +15,7 @@ import (
 
 const (
 	borderThickness = 3
-	defaultHUDW     = 396
+	defaultHUDW     = 440
 	defaultHUDH     = 34
 )
 
@@ -54,6 +54,7 @@ type recordingOverlay struct {
 
 	mu     sync.Mutex
 	state  platform.HUDState
+	inHUD  bool
 	closed bool
 
 	events chan platform.HUDAction
@@ -190,6 +191,7 @@ func OpenRecordingOverlay(region platform.Rect, initial platform.HUDState) (plat
 		xproto.EventMaskExposure |
 			xproto.EventMaskButtonPress |
 			xproto.EventMaskPointerMotion |
+			xproto.EventMaskEnterWindow |
 			xproto.EventMaskLeaveWindow,
 	)
 	hudValMask := uint32(xproto.CwBackPixel | xproto.CwOverrideRedirect | xproto.CwSaveUnder | xproto.CwEventMask)
@@ -326,6 +328,13 @@ func (o *recordingOverlay) Events() <-chan platform.HUDAction {
 	return o.events
 }
 
+// PointerInHUD reports whether the mouse pointer is currently over the floating HUD bar.
+func (o *recordingOverlay) PointerInHUD() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.inHUD && !o.closed
+}
+
 // Close destroys all border & HUD windows, releases X11 resources, and stops the event loop.
 func (o *recordingOverlay) Close() error {
 	o.mu.Lock()
@@ -445,10 +454,16 @@ func (o *recordingOverlay) handleEventLocked(ev interface{}) (act platform.HUDAc
 			}
 		}
 
+	case xproto.EnterNotifyEvent:
+		if e.Event == o.hudWin {
+			o.inHUD = true
+		}
+
 	case xproto.MotionNotifyEvent:
 		if e.Event != o.hudWin {
 			return platform.HUDNone, false, false
 		}
+		o.inHUD = true
 		idx := o.hitTestButtonLocked(int(e.EventX), int(e.EventY))
 		if idx != o.hoverBtn {
 			o.hoverBtn = idx
@@ -457,10 +472,13 @@ func (o *recordingOverlay) handleEventLocked(ev interface{}) (act platform.HUDAc
 		}
 
 	case xproto.LeaveNotifyEvent:
-		if e.Event == o.hudWin && o.hoverBtn != -1 {
-			o.hoverBtn = -1
-			o.updateCursorLocked()
-			return platform.HUDNone, true, false
+		if e.Event == o.hudWin {
+			o.inHUD = false
+			if o.hoverBtn != -1 {
+				o.hoverBtn = -1
+				o.updateCursorLocked()
+				return platform.HUDNone, true, false
+			}
 		}
 
 	case xproto.ButtonPressEvent:
@@ -531,15 +549,16 @@ func (o *recordingOverlay) buildButtonsLocked() int {
 
 	var specs []spec
 	if mode == "LONG" {
-		toggleLabel := "Auto"
+		// Label indicates the mode clicking this button will switch to.
+		toggleLabel := "Manual"
 		tr, tg, tb := uint8(139), uint8(92), uint8(246)
 		toggleFilled := false
 		if o.state.Manual {
-			toggleLabel = "Man"
+			toggleLabel = "Auto"
 			toggleFilled = true
 		}
 		specs = []spec{
-			{label: toggleLabel, width: 48, action: platform.HUDToggleManual, r: tr, g: tg, b: tb, filled: toggleFilled},
+			{label: toggleLabel, width: 56, action: platform.HUDToggleManual, r: tr, g: tg, b: tb, filled: toggleFilled},
 			{label: "Done", width: 46, action: platform.HUDStop, r: 34, g: 197, b: 94, filled: true},
 			{label: "X", width: 24, action: platform.HUDCancel, r: 239, g: 68, b: 68},
 		}
@@ -600,7 +619,7 @@ func formatHUDText(st platform.HUDState) string {
 		if st.Paused {
 			tag = "PAUSED"
 		} else if st.Manual {
-			tag = "MAN"
+			tag = "MANUAL - Scroll -> Done"
 		}
 		return fmt.Sprintf("LONG %dpx | %df | %s", st.Height, st.Frames, tag)
 	}

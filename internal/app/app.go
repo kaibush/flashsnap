@@ -799,8 +799,13 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 		MaxHeight: maxHeight,
 	})
 
-	// Brief settle so selection overlay is completely gone before frame 0.
-	time.Sleep(60 * time.Millisecond)
+	// Wait briefly so the selection overlay is completely unmapped and the
+	// target window finishes repainting before capturing frame 0.
+	select {
+	case <-recCtx.Done():
+		return "", nil
+	case <-time.After(180 * time.Millisecond):
+	}
 
 	frame0, err := a.be.CaptureRect(region, false)
 	if err != nil {
@@ -816,21 +821,30 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 	centerY := region.Y + region.H/2
 	frameBuf := image.NewRGBA(image.Rect(0, 0, region.W, region.H))
 
-	updateHUD := func() {
+	const (
+		autoFallbackTries = 3 // auto-scroll attempts with zero movement before falling back to manual
+		autoEndTries      = 4 // consecutive stationary auto-scrolls after movement to confirm page bottom
+	)
+	noMoveStreak := 0
+	hudMsg := ""
+
+	updateHUD := func(pausedForHover bool) {
 		if overlay != nil {
 			_ = overlay.Update(platform.HUDState{
 				Mode:    "LONG",
 				Elapsed: time.Since(startTime),
 				Frames:  st.FrameCount(),
 				Height:  st.CurrentHeight(),
+				Paused:  pausedForHover,
 				Manual:  manual,
+				Message: hudMsg,
 			})
 		}
 	}
-	updateHUD()
+	updateHUD(false)
 
-	for step := 1; step < maxFrames; step++ {
-		// Drain pending HUD events before scrolling.
+	for st.FrameCount() < maxFrames && st.CurrentHeight() < maxHeight {
+		// Drain pending HUD events before the next scroll/poll step.
 		select {
 		case <-recCtx.Done():
 			goto finish
@@ -846,10 +860,43 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 					goto finish
 				case platform.HUDToggleManual:
 					manual = !manual
-					updateHUD()
+					noMoveStreak = 0
+					hudMsg = ""
+					updateHUD(false)
 				}
 			}
 		default:
+		}
+
+		// Never hijack the pointer while the user is hovering over the HUD to click a button.
+		if !manual && overlay != nil && overlay.PointerInHUD() {
+			updateHUD(true)
+			timer := time.NewTimer(120 * time.Millisecond)
+			select {
+			case <-recCtx.Done():
+				timer.Stop()
+				goto finish
+			case act, ok := <-hudEvents:
+				timer.Stop()
+				if !ok {
+					hudEvents = nil
+				} else {
+					switch act {
+					case platform.HUDStop:
+						goto finish
+					case platform.HUDCancel:
+						canceled = true
+						goto finish
+					case platform.HUDToggleManual:
+						manual = !manual
+						noMoveStreak = 0
+						hudMsg = ""
+						updateHUD(false)
+					}
+				}
+			case <-timer.C:
+			}
+			continue
 		}
 
 		waitDur := time.Duration(cfg.Long.ManualPollMs) * time.Millisecond
@@ -857,9 +904,12 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 			if err := a.be.ScrollAt(centerX, centerY, ticks); err != nil {
 				// Gracefully drop into manual mode if synthetic scroll isn't available.
 				manual = true
-				updateHUD()
+				noMoveStreak = 0
+				hudMsg = fmt.Sprintf("%dpx | Scroll manually -> Done", st.CurrentHeight())
+				updateHUD(false)
+			} else {
+				waitDur = time.Duration(delayMs) * time.Millisecond
 			}
-			waitDur = time.Duration(delayMs) * time.Millisecond
 		}
 
 		timer := time.NewTimer(waitDur)
@@ -880,7 +930,9 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 					goto finish
 				case platform.HUDToggleManual:
 					manual = !manual
-					updateHUD()
+					noMoveStreak = 0
+					hudMsg = ""
+					updateHUD(false)
 					continue
 				}
 			}
@@ -894,10 +946,25 @@ func (a *App) CaptureLong(ctx context.Context, opts LongCaptureOptions) (string,
 		if err != nil {
 			continue
 		}
-		updateHUD()
-		if !manual && res.AtEnd {
-			break
+
+		if res.Appended {
+			noMoveStreak = 0
+			hudMsg = ""
+		} else if !manual {
+			noMoveStreak++
+			if st.FrameCount() <= 1 && noMoveStreak >= autoFallbackTries {
+				// Auto-scroll produced zero movement (e.g. unfocused window or non-scrollable center).
+				// Switch smoothly to manual scroll instead of prematurely aborting with a 1-frame shot.
+				manual = true
+				noMoveStreak = 0
+				hudMsg = fmt.Sprintf("%dpx | Scroll manually -> Done", st.CurrentHeight())
+			} else if st.FrameCount() >= 2 && noMoveStreak >= autoEndTries {
+				updateHUD(false)
+				break
+			}
 		}
+
+		updateHUD(false)
 		if res.TotalHeight >= maxHeight {
 			break
 		}
