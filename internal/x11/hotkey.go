@@ -5,6 +5,7 @@ package x11
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"github.com/jezek/xgb/xproto"
 
@@ -35,6 +36,7 @@ func ListenHotkeys(ctx context.Context, bindings []platform.HotkeyBinding) (<-ch
 
 	lookup := make(map[hotkeyGrab]platform.HotkeyEvent, len(bindings)*2)
 	var grabbed []hotkeyGrab
+	failed := 0
 
 	ungrabAll := func() {
 		for _, g := range grabbed {
@@ -84,6 +86,13 @@ func ListenHotkeys(ctx context.Context, bindings []platform.HotkeyBinding) (<-ch
 			Spec: b.Spec,
 		}
 
+		// Grab this binding atomically: if another client (e.g. the desktop's own
+		// screenshot tool bound to Print) already owns the key, roll back and skip
+		// only this binding instead of disabling every hotkey.
+		grabStart := len(grabbed)
+		var added []hotkeyGrab
+		var grabErr error
+	grabLoop:
 		for _, code := range codes {
 			baseKey := hotkeyGrab{code: code, mod: modMask}
 			if _, exists := lookup[baseKey]; exists {
@@ -101,15 +110,33 @@ func ListenHotkeys(ctx context.Context, bindings []platform.HotkeyBinding) (<-ch
 					xproto.GrabModeAsync,
 					xproto.GrabModeAsync,
 				).Check(); err != nil {
-					ungrabAll()
-					c.Close()
-					return nil, fmt.Errorf("grab hotkey %q (%s): %w", b.Name, b.Spec, err)
+					grabErr = err
+					break grabLoop
 				}
 				grabbed = append(grabbed, hotkeyGrab{code: code, mod: m})
 			}
-
-			lookup[baseKey] = ev
+			added = append(added, baseKey)
 		}
+		if grabErr != nil {
+			for _, g := range grabbed[grabStart:] {
+				xproto.UngrabKey(c.X, g.code, c.Root, g.mod)
+			}
+			c.X.Sync()
+			grabbed = grabbed[:grabStart]
+			log.Printf("[hotkey] WARNING: cannot bind %q to %s (already grabbed by another program, e.g. the desktop screenshot tool): %v", b.Name, b.Spec, grabErr)
+			failed++
+			continue
+		}
+		for _, k := range added {
+			lookup[k] = ev
+		}
+		log.Printf("[hotkey] bound %-10s -> %s", b.Name, b.Spec)
+	}
+
+	if failed > 0 && len(lookup) == 0 {
+		ungrabAll()
+		c.Close()
+		return nil, fmt.Errorf("none of the %d hotkeys could be bound (conflict with another program?)", failed)
 	}
 
 	ch := make(chan platform.HotkeyEvent, 16)

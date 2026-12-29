@@ -69,6 +69,23 @@ flashsnap config set-dir ~/Pictures/screenshots
 flashsnap config show
 ```
 
+
+### 用 PrintScreen 键唤起
+
+```bash
+flashsnap config set-hotkey region Print          # PrintScreen 唤起区域截图
+flashsnap config set-hotkey fullscreen "Ctrl+Print"
+flashsnap config set-hotkey gif "Shift+Print"
+```
+
+`Print` / `PrintScreen` / `PrtSc` 均可识别，守护进程运行时立即生效。
+
+> [!NOTE]
+> 大多数桌面环境默认已把 `Print` 绑给自带截图工具。按键被占用时，flashsnap 会在日志里提示
+> `cannot bind ... already grabbed by another program` 并**只跳过该键**，其它快捷键不受影响。
+> 先到系统设置里解绑自带截图的 `Print`（Xfce：设置 → 键盘 → 应用程序快捷键；GNOME：设置 → 键盘 → 截图；KDE：快捷键 → Spectacle），
+> 再 `flashsnap config reload` 即可。
+
 ---
 
 ## 交互选区界面快捷操作

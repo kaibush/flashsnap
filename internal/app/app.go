@@ -1198,10 +1198,6 @@ func (a *App) RunDaemon(ctx context.Context) error {
 			}
 		}
 
-		for _, b := range bindings {
-			log.Printf("[hotkey] bound %-10s -> %s", b.Name, b.Spec)
-		}
-
 		reloading := false
 		for !reloading {
 			select {
